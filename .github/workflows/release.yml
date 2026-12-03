@@ -1,0 +1,60 @@
+name: Build & Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nástroje
+        run: sudo apt-get update && sudo apt-get install -y rpm dpkg-dev
+      - name: DEB
+        run: ./build-deb.sh
+      - name: RPM
+        run: ./build-rpm.sh
+      - name: Sesbírat balíčky
+        run: |
+          mkdir -p out
+          cp tvwatch_*_all.deb out/
+          cp "$HOME"/rpmbuild/RPMS/noarch/tvwatch-*.noarch.rpm out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: NSIS
+        run: choco install nsis -y --no-progress
+      - name: Sestavit TVWatch.exe + instalátor
+        shell: powershell
+        run: ./windows/build-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            installer/*.exe
+            TVWatch-*-portable.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

@@ -1,0 +1,334 @@
+import os
+from datetime import datetime
+
+from PyQt6.QtCore import Qt, QUrl, QDateTime
+from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtWidgets import (
+    QDialog, QFormLayout, QVBoxLayout, QHBoxLayout, QDialogButtonBox, QCheckBox, QComboBox,
+    QLineEdit, QPushButton, QFileDialog, QSpinBox, QLabel, QListWidget, QListWidgetItem,
+    QDateTimeEdit, QMessageBox
+)
+
+from .config import THEMES, ACCENTS, DEFAULT_CFG, autostart_enabled, IS_WIN, VERSION
+from .i18n import T
+from . import media
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, cfg, modes, parent=None):
+        super().__init__(parent)
+        from PyQt6.QtWidgets import QTabWidget, QPlainTextEdit, QScrollArea, QWidget, QFrame
+        from .recui import RecOptionsWidget
+        self.setWindowTitle(T("Nastavení") + " – TV Watch " + VERSION)
+        self.cfg = cfg
+        self.resize(760, 680)
+        v = QVBoxLayout(self); v.setContentsMargins(18, 16, 18, 16)
+        tabs = QTabWidget(); v.addWidget(tabs, 1)
+
+        def page(widget_form):
+            w = QWidget(); w.setLayout(widget_form)
+            sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.Shape.NoFrame); sa.setWidget(w)
+            return sa
+
+        def form():
+            f = QFormLayout(); f.setSpacing(12); f.setContentsMargins(14, 14, 14, 14)
+            f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+            return f
+
+        # Vzhled
+        f = form()
+        self.lang = QComboBox(); self.lang.addItem("Čeština", "cs"); self.lang.addItem("English", "en")
+        self.lang.setCurrentIndex(0 if cfg["lang"] == "cs" else 1)
+        self.theme = QComboBox()
+        for k in THEMES:
+            self.theme.addItem(T(k), k)
+        self.theme.setCurrentIndex(max(self.theme.findData(cfg["theme"]), 0))
+        self.accent = QComboBox(); self.accent.addItems(list(ACCENTS)); self.accent.setCurrentText(cfg["accent"])
+        f.addRow(T("Jazyk (po restartu)"), self.lang); f.addRow(T("Motiv"), self.theme); f.addRow(T("Akcentní barva"), self.accent)
+        tabs.addTab(page(f), T("Vzhled"))
+
+        # Přehrávání
+        f = form()
+        self.auto = QCheckBox(T("Při startu pustit poslední kanál")); self.auto.setChecked(cfg["autoplay_last"])
+        self.recon = QCheckBox(T("Automaticky se znovu připojit po chybě")); self.recon.setChecked(cfg["auto_reconnect"])
+        self.tsmin = QSpinBox(); self.tsmin.setRange(5, 240); self.tsmin.setValue(cfg["timeshift_minutes"]); self.tsmin.setSuffix(" min")
+        self.merge = QCheckBox(T("Sloučit duplicitní kanály")); self.merge.setChecked(cfg["merge_dups"])
+        self.hide_dead = QCheckBox(T("Skrýt nefunkční kanály")); self.hide_dead.setChecked(cfg["hide_dead"])
+        f.addRow(self.auto); f.addRow(self.recon); f.addRow(self.merge); f.addRow(self.hide_dead)
+        f.addRow(T("Velikost timeshift bufferu"), self.tsmin)
+        tabs.addTab(page(f), T("Přehrávání"))
+
+        # Nahrávání
+        f = form()
+        self.recdir = QLineEdit(cfg["rec_dir"])
+        b = QPushButton("…"); b.clicked.connect(self.browse)
+        row = QHBoxLayout(); row.addWidget(self.recdir, 1); row.addWidget(b)
+        self.ffpath = QLineEdit(cfg["ffmpeg_path"])
+        b2 = QPushButton("…"); b2.clicked.connect(self.browse_ff)
+        row2 = QHBoxLayout(); row2.addWidget(self.ffpath, 1); row2.addWidget(b2)
+        self.gpu = QComboBox(); self.gpu.addItem(T("Automaticky"), "")
+        for p, label in media.list_gpus():
+            self.gpu.addItem(label, p)
+        self.gpu.setCurrentIndex(max(self.gpu.findData(cfg["gpu"]), 0))
+        self.minfree = QSpinBox(); self.minfree.setRange(0, 1000); self.minfree.setValue(cfg["min_free_gb"]); self.minfree.setSuffix(" GB")
+        self.pad_b = QSpinBox(); self.pad_b.setRange(0, 60); self.pad_b.setValue(cfg["epg_pad_before"]); self.pad_b.setSuffix(" min")
+        self.pad_a = QSpinBox(); self.pad_a.setRange(0, 120); self.pad_a.setValue(cfg["epg_pad_after"]); self.pad_a.setSuffix(" min")
+        f.addRow(T("Složka nahrávek"), row)
+        f.addRow(T("Cesta k ffmpeg (prázdné = auto)"), row2)
+        if not IS_WIN:
+            f.addRow(T("Grafická karta (VAAPI)"), self.gpu)
+        f.addRow(T("Minimum volného místa"), self.minfree)
+        f.addRow(T("Nahrávat o N min dříve (EPG)"), self.pad_b)
+        f.addRow(T("Nahrávat o N min déle (EPG)"), self.pad_a)
+        hdr = QLabel(T("Výchozí parametry nahrávání")); hdr.setObjectName("Title")
+        f.addRow(hdr)
+        self.rec = RecOptionsWidget(cfg, modes)
+        f.addRow(self.rec)
+        tabs.addTab(page(f), T("Nahrávání"))
+
+        # Zdroje a aktualizace
+        f = form()
+        self.upd_start = QCheckBox(T("Při každém spuštění aktualizovat zdroje kanálů")); self.upd_start.setChecked(cfg["update_on_start"])
+        self.health_mode = QComboBox()
+        for k, tx in (("all", T("Všechny kanály (oblíbené první)")), ("fav", T("Jen oblíbené a vlastní seznamy")), ("off", T("Nekontrolovat"))):
+            self.health_mode.addItem(tx, k)
+        self.health_mode.setCurrentIndex(max(self.health_mode.findData(cfg["health_mode"]), 0))
+        self.health_ttl = QSpinBox(); self.health_ttl.setRange(0, 10080); self.health_ttl.setSuffix(" min")
+        self.health_ttl.setValue(cfg["health_ttl"]); self.health_ttl.setSpecialValueText(T("vždy znovu"))
+        self.health_workers = QSpinBox(); self.health_workers.setRange(2, 128); self.health_workers.setValue(cfg["health_workers"])
+        self.health_timeout = QSpinBox(); self.health_timeout.setRange(2, 30); self.health_timeout.setValue(cfg["health_timeout"]); self.health_timeout.setSuffix(" s")
+        self.epg_cc = QLineEdit(cfg["epg_countries"]); self.epg_cc.setPlaceholderText("cz,sk")
+        f.addRow(self.upd_start)
+        f.addRow(T("Po spuštění ověřit funkčnost"), self.health_mode)
+        f.addRow(T("Neověřovat znovu kanály ověřené před"), self.health_ttl)
+        f.addRow(T("Souběžných kontrol"), self.health_workers)
+        f.addRow(T("Časový limit jedné kontroly"), self.health_timeout)
+        f.addRow(T("Země pro EPG (kódy, čárkou)"), self.epg_cc)
+        tip2 = QLabel(T("Nefunkční kanály se po ověření skryjí (volba Skrýt nefunkční na záložce Přehrávání). Zdroje spravujete tlačítkem Zdroje v hlavním okně."))
+        tip2.setObjectName("Hint"); tip2.setWordWrap(True); f.addRow(tip2)
+        tabs.addTab(page(f), T("Zdroje a aktualizace"))
+
+        # EPG
+        f = form()
+        self.epg_on = QCheckBox(T("Zapnout EPG (program)")); self.epg_on.setChecked(cfg["epg_enabled"])
+        self.epg_url = QPlainTextEdit(cfg["epg_custom"].replace(",", "\n")); self.epg_url.setMaximumHeight(110)
+        self.epg_url.setPlaceholderText("https://…/epg.xml.gz\nhttps://…/jiny.xml")
+        f.addRow(self.epg_on)
+        f.addRow(T("Vlastní zdroje EPG (XMLTV, jedna URL na řádek)"), self.epg_url)
+        tip = QLabel(T("Výchozí zdroje se zkoušejí automaticky podle zvolené země. Vlastní URL se přidají k nim."))
+        tip.setObjectName("Hint"); tip.setWordWrap(True); f.addRow(tip)
+        tabs.addTab(page(f), T("EPG"))
+
+        # Systém
+        f = form()
+        self.tray = QCheckBox(T("Zavřít do oznamovací oblasti (běh na pozadí)")); self.tray.setChecked(cfg["close_to_tray"])
+        self.minim = QCheckBox(T("Spouštět minimalizovaně")); self.minim.setChecked(cfg["start_minimized"])
+        self.autostart = QCheckBox(T("Spustit při přihlášení")); self.autostart.setChecked(autostart_enabled())
+        for c in (self.tray, self.minim, self.autostart):
+            f.addRow(c)
+        tabs.addTab(page(f), T("Systém"))
+
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def browse(self):
+        d = QFileDialog.getExistingDirectory(self, T("Složka nahrávek"), self.recdir.text())
+        if d:
+            self.recdir.setText(d)
+
+    def browse_ff(self):
+        p, _ = QFileDialog.getOpenFileName(self, "ffmpeg", self.ffpath.text() or os.path.expanduser("~"))
+        if p:
+            self.ffpath.setText(p)
+
+    def apply(self):
+        c = self.cfg
+        c["lang"] = self.lang.currentData()
+        c["theme"] = self.theme.currentData()
+        c["accent"] = self.accent.currentText()
+        c["rec_dir"] = self.recdir.text().strip() or DEFAULT_CFG["rec_dir"]
+        c["ffmpeg_path"] = self.ffpath.text().strip()
+        c["gpu"] = self.gpu.currentData() or ""
+        c["min_free_gb"] = self.minfree.value()
+        c["epg_pad_before"] = self.pad_b.value(); c["epg_pad_after"] = self.pad_a.value()
+        c["rec_opts"] = self.rec.get(); c["seg_minutes"] = c["rec_opts"]["seg_minutes"]
+        c["epg_enabled"] = self.epg_on.isChecked()
+        c["epg_custom"] = ",".join(u.strip() for u in self.epg_url.toPlainText().replace(",", "\n").splitlines() if u.strip())
+        c["update_on_start"] = self.upd_start.isChecked(); c["health_mode"] = self.health_mode.currentData()
+        c["health_ttl"] = self.health_ttl.value(); c["health_workers"] = self.health_workers.value()
+        c["health_timeout"] = self.health_timeout.value(); c["epg_countries"] = self.epg_cc.text().strip() or "cz,sk"
+        c["timeshift_minutes"] = self.tsmin.value()
+        c["merge_dups"] = self.merge.isChecked(); c["hide_dead"] = self.hide_dead.isChecked()
+        c["close_to_tray"] = self.tray.isChecked(); c["start_minimized"] = self.minim.isChecked()
+        c["autoplay_last"] = self.auto.isChecked(); c["auto_reconnect"] = self.recon.isChecked()
+        return self.autostart.isChecked()
+
+
+class ScheduleDialog(QDialog):
+    def __init__(self, cfg, channel, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(T("Plánované nahrávání"))
+        self.cfg, self.channel = cfg, channel
+        self.setMinimumWidth(520)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel(T("Kanál: %s") % (channel["name"] if channel else T("– nejdřív vyberte kanál –"))))
+        f = QFormLayout()
+        self.start = QDateTimeEdit(QDateTime.currentDateTime().addSecs(600)); self.start.setCalendarPopup(True)
+        self.start.setDisplayFormat("dd.MM.yyyy HH:mm")
+        self.mins = QSpinBox(); self.mins.setRange(1, 600); self.mins.setValue(60); self.mins.setSuffix(" min")
+        f.addRow(T("Začátek"), self.start); f.addRow(T("Délka"), self.mins)
+        v.addLayout(f)
+        v.addWidget(QLabel(T("Naplánováno:")))
+        self.lst = QListWidget(); self.lst.setMaximumHeight(150); v.addWidget(self.lst)
+        v.addWidget(QLabel(T("Pravidla pro série:")))
+        self.rules = QListWidget(); self.rules.setMaximumHeight(100); v.addWidget(self.rules)
+        r = QHBoxLayout()
+        add = QPushButton(T("＋ Naplánovat")); add.setObjectName("Primary"); add.clicked.connect(self.add)
+        rm = QPushButton(T("Smazat vybrané")); rm.clicked.connect(self.remove)
+        cl = QPushButton(T("Zavřít")); cl.clicked.connect(self.accept)
+        r.addWidget(add); r.addWidget(rm); r.addStretch(); r.addWidget(cl)
+        v.addLayout(r)
+        self.refresh()
+
+    def refresh(self):
+        self.lst.clear(); self.rules.clear()
+        for s in sorted(self.cfg["schedules"], key=lambda x: x["start"]):
+            dt = datetime.fromisoformat(s["start"])
+            it = QListWidgetItem("%s  •  %s  •  %s  •  %d min" % (dt.strftime("%d.%m. %H:%M"), s["name"], s.get("title", ""), s["minutes"]))
+            it.setData(Qt.ItemDataRole.UserRole, s)
+            self.lst.addItem(it)
+        for rl in self.cfg["series_rules"]:
+            it = QListWidgetItem("📺 %s  •  %s" % (rl["title"], rl["name"]))
+            it.setData(Qt.ItemDataRole.UserRole, rl)
+            self.rules.addItem(it)
+
+    def add(self):
+        if not self.channel:
+            return
+        dt = self.start.dateTime().toPyDateTime()
+        self.cfg["schedules"].append({"name": self.channel["name"], "url": self.channel["url"],
+                                      "start": dt.isoformat(), "minutes": self.mins.value(), "title": ""})
+        self.cfg.save(); self.refresh()
+
+    def remove(self):
+        it = self.lst.currentItem()
+        if it:
+            s = it.data(Qt.ItemDataRole.UserRole)
+            self.cfg["schedules"] = [x for x in self.cfg["schedules"] if x != s]
+        it = self.rules.currentItem()
+        if it:
+            s = it.data(Qt.ItemDataRole.UserRole)
+            self.cfg["series_rules"] = [x for x in self.cfg["series_rules"] if x != s]
+        self.cfg.save(); self.refresh()
+
+
+class RecordingsDialog(QDialog):
+    def __init__(self, folder, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(T("Nahrávky"))
+        self.folder = folder
+        self.setMinimumSize(600, 440)
+        v = QVBoxLayout(self)
+        self.lst = QListWidget(); v.addWidget(self.lst, 1)
+        r = QHBoxLayout()
+        for text, fn, name in ((T("▶ Přehrát"), self.play, "Primary"), (T("📁 Složka"), self.open_folder, ""),
+                               (T("🗑 Smazat"), self.delete, ""), (T("Zavřít"), self.accept, "")):
+            b = QPushButton(text); b.clicked.connect(fn)
+            if name:
+                b.setObjectName(name)
+            r.addWidget(b)
+        v.addLayout(r)
+        self.refresh()
+
+    def refresh(self):
+        self.lst.clear()
+        try:
+            files = [os.path.join(self.folder, f) for f in os.listdir(self.folder) if f.lower().endswith((".ts", ".mkv", ".mp4"))]
+        except Exception:
+            files = []
+        for p in sorted(files, key=os.path.getmtime, reverse=True):
+            it = QListWidgetItem("%s   (%.1f MB)" % (os.path.basename(p), os.path.getsize(p) / 1048576))
+            it.setData(Qt.ItemDataRole.UserRole, p)
+            self.lst.addItem(it)
+
+    def sel(self):
+        it = self.lst.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
+
+    def play(self):
+        p = self.sel()
+        if p:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(p))
+
+    def open_folder(self):
+        os.makedirs(self.folder, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.folder))
+
+    def delete(self):
+        p = self.sel()
+        if p and QMessageBox.question(self, T("🗑 Smazat"), T("Opravdu smazat?") + "\n" + os.path.basename(p)) == \
+                QMessageBox.StandardButton.Yes:
+            try:
+                os.remove(p)
+            except Exception as e:
+                QMessageBox.warning(self, "Error", str(e))
+            self.refresh()
+
+
+class EpgDialog(QDialog):
+    """Program aktuálního kanálu nebo hledání pořadu napříč kanály + nahrávání podle EPG."""
+
+    def __init__(self, app, channel, parent=None):
+        super().__init__(parent)
+        self.app, self.channel = app, channel
+        self.setWindowTitle(T("Program (EPG)"))
+        self.setMinimumSize(720, 520)
+        v = QVBoxLayout(self)
+        self.q = QLineEdit(); self.q.setPlaceholderText(T("Hledat v programu (prázdné = aktuální kanál)"))
+        self.q.setClearButtonEnabled(True)
+        self.q.textChanged.connect(self.populate)
+        v.addWidget(self.q)
+        self.lst = QListWidget(); v.addWidget(self.lst, 1)
+        self.info = QLabel(""); self.info.setObjectName("Sub"); self.info.setWordWrap(True)
+        v.addWidget(self.info)
+        self.lst.currentItemChanged.connect(self.show_info)
+        r = QHBoxLayout()
+        b1 = QPushButton(T("🔴 Nahrát vybraný")); b1.setObjectName("Primary"); b1.clicked.connect(self.rec_one)
+        b2 = QPushButton(T("📺 Nahrávat všechny epizody")); b2.clicked.connect(self.rec_series)
+        b3 = QPushButton(T("Zavřít")); b3.clicked.connect(self.accept)
+        r.addWidget(b1); r.addWidget(b2); r.addStretch(); r.addWidget(b3)
+        v.addLayout(r)
+        self.populate()
+
+    def populate(self, *_):
+        self.lst.clear()
+        text = self.q.text().strip()
+        rows = self.app.epg_rows(text, self.channel)
+        if not rows:
+            self.info.setText(T("Žádný program k zobrazení (EPG zatím není načtené nebo kanál nemá data)."))
+        for ch, p in rows:
+            a = datetime.fromtimestamp(p[0]); b = datetime.fromtimestamp(p[1])
+            txt = "%s  %s–%s   %s" % (a.strftime("%a %d.%m."), a.strftime("%H:%M"), b.strftime("%H:%M"), p[2])
+            if text or not self.channel:
+                txt += "   [%s]" % ch["name"]
+            it = QListWidgetItem(txt)
+            it.setData(Qt.ItemDataRole.UserRole, (ch, p))
+            self.lst.addItem(it)
+
+    def show_info(self, cur, _prev=None):
+        if cur:
+            ch, p = cur.data(Qt.ItemDataRole.UserRole)
+            self.info.setText(("%s – %s\n%s" % (p[2], p[4], p[3]))[:600])
+
+    def rec_one(self):
+        it = self.lst.currentItem()
+        if it:
+            ch, p = it.data(Qt.ItemDataRole.UserRole)
+            self.info.setText(self.app.add_epg_schedule(ch, p))
+
+    def rec_series(self):
+        it = self.lst.currentItem()
+        if it:
+            ch, p = it.data(Qt.ItemDataRole.UserRole)
+            self.info.setText(self.app.add_series_rule(ch, p))

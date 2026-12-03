@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TV Watch
+GenericName=IPTV přehrávač
+Comment=IPTV přehrávač s EPG, nahráváním a plánováním (H.265, AMD GPU)
+Exec=tvwatch
+Icon=tvwatch
+Categories=AudioVideo;Video;Player;TV;
+StartupWMClass=tvwatch
+Terminal=false

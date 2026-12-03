@@ -1,0 +1,180 @@
+import os
+import sys
+import json
+
+APP_ID = "tvwatch"
+APP_NAME = "TV Watch"
+VERSION = "3.2"
+IS_WIN = sys.platform.startswith("win")
+
+HOME = os.path.expanduser("~")
+if IS_WIN:
+    CFG_DIR = os.path.join(os.environ.get("APPDATA", HOME), "TVWatch")
+    CACHE_DIR = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "TVWatch", "cache")
+    DEFAULT_REC_DIR = os.path.join(HOME, "Videos", "TV_Recordings")
+else:
+    CFG_DIR = os.path.join(HOME, ".config", "tvwatch")
+    CACHE_DIR = os.path.join(HOME, ".cache", "tvwatch")
+    DEFAULT_REC_DIR = os.path.join(HOME, "TV_Recordings")
+CFG_FILE = os.path.join(CFG_DIR, "config.json")
+OLD_FAV_FILE = os.path.join(HOME, ".tvwatch_fav.json")
+LOGO_DIR = os.path.join(CACHE_DIR, "logos")
+EPG_DIR = os.path.join(CACHE_DIR, "epg")
+TS_DIR = os.path.join(CACHE_DIR, "timeshift")
+LOG_FILE = os.path.join(CACHE_DIR, "log.txt")
+HEALTH_FILE = os.path.join(CACHE_DIR, "health.json")
+SHOT_DIR = os.path.join(HOME, "Pictures", "TV_Screenshots")
+AUTOSTART_FILE = os.path.join(HOME, ".config", "autostart", "tvwatch.desktop")
+UA = "Mozilla/5.0 (X11; Linux x86_64)" if not IS_WIN else "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+
+BASE = "https://iptv-org.github.io/iptv/countries/%s.m3u"
+COUNTRIES = {
+    "Česko": "cz", "Slovensko": "sk", "Velká Británie": "uk", "Německo": "de",
+    "Rakousko": "at", "Polsko": "pl", "Francie": "fr", "Španělsko": "es",
+    "Itálie": "it", "USA": "us",
+}
+EXTRA = {"Free-TV (svět)": "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"}
+EPG_DEFAULTS = [
+    "https://iptv-epg.org/files/epg-%s.xml.gz",
+    "https://xmltv.live/epg/%s.xml.gz",
+    "https://epgshare01.online/epgshare01/epg_ripper_%s1.xml.gz",   # %s = velké písmeno země (CZ, SK, DE …)
+]
+SRC_CUSTOM = "⊕ "
+
+ACCENTS = {"Modrá": "#3b82f6", "Fialová": "#8b5cf6", "Zelená": "#10b981",
+           "Oranžová": "#f59e0b", "Růžová": "#ec4899", "Červená": "#ef4444"}
+THEMES = {
+    "Tmavý": dict(bg="#090b11", panel="#0f121a", card="#151925", border="#212738",
+                  fg="#eceef4", dim="#8790a6", hover="#1a2030", seg="#0b0d14"),
+    "Světlý": dict(bg="#f4f5f9", panel="#ffffff", card="#f1f3f8", border="#dde1ea",
+                   fg="#1b2030", dim="#6a7385", hover="#e8ebf3", seg="#e9ecf3"),
+}
+
+DEFAULT_CFG = {
+    "lang": "cs", "theme": "Tmavý", "accent": "Modrá", "volume": 70, "muted": False,
+    "source": "Česko", "last_channel": None, "autoplay_last": False,
+    "auto_reconnect": True, "rec_mode": None, "rec_quality": "Střední",
+    "rec_dir": DEFAULT_REC_DIR, "always_on_top": False,
+    "geometry": "", "playlists": [], "favorites": {}, "recent": [],
+    "schedules": [], "series_rules": [],
+    "gpu": "", "seg_minutes": 60, "min_free_gb": 2,
+    "epg_enabled": True, "epg_custom": "", "epg_pad_before": 1, "epg_pad_after": 5,
+    "merge_dups": True, "hide_dead": True,
+    "close_to_tray": True, "start_minimized": False, "timeshift_minutes": 30,
+    "ffmpeg_path": "",
+    "rec_opts": None, "rec_profiles": {}, "nav_page": 0,
+    "sources_enabled": None, "sources_custom": [], "filter": {}, "lists": {}, "list_current": "",
+    "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 24, "health_timeout": 6,
+    "epg_countries": "cz,sk",
+}
+
+
+class Config:
+    def __init__(self):
+        self.d = json.loads(json.dumps(DEFAULT_CFG))
+        try:
+            with open(CFG_FILE, "r", encoding="utf-8") as f:
+                self.d.update(json.load(f))
+        except Exception:
+            if os.path.exists(OLD_FAV_FILE):
+                try:
+                    with open(OLD_FAV_FILE, "r", encoding="utf-8") as f:
+                        for u in json.load(f):
+                            self.d["favorites"][u] = {"name": u.rsplit("/", 1)[-1][:40] or u, "url": u,
+                                                      "group": "Ostatní", "logo": ""}
+                except Exception:
+                    pass
+        self._migrate()
+
+    def _migrate(self):
+        """Starý formát (rec_mode + rec_quality, jeden zdroj) -> nový."""
+        from . import recopts, sources
+        if self.d.get("sources_enabled") is None:
+            old = self.d.get("source")
+            en = {s["id"]: s.get("default", False) for s in sources.catalog()}
+            by_name = {s["name"]: s["id"] for s in sources.catalog()}
+            if old in by_name:
+                en[by_name[old]] = True
+            for pl in self.d.get("playlists", []) or []:
+                cid = sources.custom_id(pl["name"], pl["url"])
+                if not any(c["id"] == cid for c in self.d["sources_custom"]):
+                    self.d["sources_custom"].append({"id": cid, "name": pl["name"], "url": pl["url"], "cc": "", "epg": ""})
+                en[cid] = True
+            self.d["sources_enabled"] = en
+        if not self.d.get("rec_opts"):
+            old = self.d.get("rec_mode")
+            enc = {"x265": "libx265", "vaapi": "hevc_vaapi", "amf": "hevc_amf", "nvenc": "hevc_nvenc",
+                   "qsv": "hevc_qsv", "copy": "copy"}.get(old, "libx265")
+            q = {"Vysoká": 22, "Střední": 26, "Nízká": 30}.get(self.d.get("rec_quality"), 26)
+            self.d["rec_opts"] = recopts.full({
+                "encoder": enc, "quality": q, "container": "ts" if enc == "copy" else "mkv",
+                "audio": "copy" if enc == "copy" else "aac", "seg_minutes": self.d.get("seg_minutes", 0)})
+        else:
+            self.d["rec_opts"] = recopts.full(self.d["rec_opts"])
+
+    def __getitem__(self, k):
+        return self.d[k]
+
+    def __setitem__(self, k, v):
+        self.d[k] = v
+
+    def get(self, k, default=None):
+        return self.d.get(k, default)
+
+    def save(self):
+        try:
+            os.makedirs(CFG_DIR, exist_ok=True)
+            tmp = CFG_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.d, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, CFG_FILE)
+        except Exception as e:
+            print("Chyba ukládání konfigurace:", e)
+
+
+_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def _win_run_command():
+    if getattr(sys, "frozen", False):
+        return '"%s" --minimized' % sys.executable
+    pyw = sys.executable
+    if pyw.lower().endswith("python.exe"):
+        pyw = pyw[:-10] + "pythonw.exe"
+    run = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "run.py")
+    return '"%s" "%s" --minimized' % (pyw, run)
+
+
+def set_autostart(on):
+    try:
+        if IS_WIN:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                if on:
+                    winreg.SetValueEx(k, "TVWatch", 0, winreg.REG_SZ, _win_run_command())
+                else:
+                    try:
+                        winreg.DeleteValue(k, "TVWatch")
+                    except FileNotFoundError:
+                        pass
+        elif on:
+            os.makedirs(os.path.dirname(AUTOSTART_FILE), exist_ok=True)
+            with open(AUTOSTART_FILE, "w", encoding="utf-8") as f:
+                f.write("[Desktop Entry]\nType=Application\nName=TV Watch\nExec=tvwatch --minimized\n"
+                        "Icon=tvwatch\nX-GNOME-Autostart-enabled=true\nTerminal=false\n")
+        elif os.path.exists(AUTOSTART_FILE):
+            os.remove(AUTOSTART_FILE)
+    except Exception as e:
+        print("Autostart:", e)
+
+
+def autostart_enabled():
+    if IS_WIN:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_READ) as k:
+                winreg.QueryValueEx(k, "TVWatch")
+                return True
+        except Exception:
+            return False
+    return os.path.exists(AUTOSTART_FILE)
