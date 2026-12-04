@@ -463,7 +463,6 @@ class Win(QMainWindow):
         m.addAction(self.act_top)
         m.addAction("🗗 " + T("Mini přehrávač (W)"), self.toggle_mini)
         m.addSeparator()
-        m.addAction("🧩 " + T("Pokročilé: zdroje kanálů…"), self.open_sources)
         m.addAction("🔄 " + T("Aktualizovat zdroje a funkčnost"), self.update_sources)
         m.addAction("🩺 " + T("Zkontrolovat funkčnost kanálů"), self.start_health)
         m.addAction("🔄 " + T("Aktualizovat EPG"), lambda: self.refresh_epg(True))
@@ -638,7 +637,7 @@ class Win(QMainWindow):
     def sort_menu(self):
         m = QMenu(self)
         cur = (self.cfg["filter"] or {}).get("sort", "list")
-        for k, tx in sort_options():
+        for k, tx in sort_options(self.cfg["advanced_filters"] or cur == "source"):
             a = m.addAction(tx); a.setCheckable(True); a.setChecked(k == cur)
             a.triggered.connect(lambda _=False, key=k: self.set_sort(key))
         m.exec(self.btn_sort.mapToGlobal(self.btn_sort.rect().bottomLeft()))

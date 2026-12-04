@@ -267,12 +267,13 @@ class SourcesDialog(QDialog):
         super().accept()
 
 
-def sort_options():
-    return (
+def sort_options(advanced=False):
+    items = (
         ("list", T("Pořadí v seznamu")), ("name", T("Název A–Z")), ("name_desc", T("Název Z–A")),
         ("group", T("Skupina, pak název")), ("country", T("Země, pak název")), ("source", T("Zdroj, pak název")),
         ("status", T("Funkční nejdřív")), ("quality", T("Kvalita (nejvyšší nahoře)")),
     )
+    return tuple(x for x in items if advanced or x[0] != "source")
 
 
 class FilterDialog(QDialog):
@@ -290,7 +291,10 @@ class FilterDialog(QDialog):
         self.tabs = QTabWidget(); v.addWidget(self.tabs, 1)
         names = {s["id"]: s["name"] for s in app.hub.sources()}
         self.lists = {}
-        self._tab("srcs", T("Zdroj"), Counter(x for c in chans for x in c.get("srcs", [])), f.get("srcs", []), lambda k: names.get(k, k))
+        self.adv = bool(app.cfg["advanced_filters"])
+        self.keep_srcs = f.get("srcs", [])
+        if self.adv:
+            self._tab("srcs", T("Zdroj"), Counter(x for c in chans for x in c.get("srcs", [])), f.get("srcs", []), lambda k: names.get(k, k))
         self._tab("countries", T("Země"), Counter((c.get("country") or "") for c in chans), f.get("countries", []),
                   lambda k: ("%s (%s)" % (S.country_name(k), k)) if k else T("neuvedeno"))
         self._tab("groups", T("Skupina"), Counter(c.get("group") or "Ostatní" for c in chans), f.get("groups", []), lambda k: k)
@@ -305,7 +309,7 @@ class FilterDialog(QDialog):
             self.status.addItem(tx, k)
         self.status.setCurrentIndex(max(self.status.findData(f.get("status", "all")), 0))
         self.sort = QComboBox()
-        for k, tx in sort_options():
+        for k, tx in sort_options(self.adv or f.get("sort") == "source"):
             self.sort.addItem(tx, k)
         self.sort.setCurrentIndex(max(self.sort.findData(f.get("sort", "list")), 0))
         self.epg = QCheckBox(T("Jen kanály s programem (EPG)")); self.epg.setChecked(f.get("epg", False))
@@ -354,6 +358,8 @@ class FilterDialog(QDialog):
         for key, lst in self.lists.items():
             r[key] = [lst.item(i).data(Qt.ItemDataRole.UserRole) for i in range(lst.count())
                       if lst.item(i).checkState() == Qt.CheckState.Checked]
+        if not self.adv:
+            r["srcs"] = []      # filtr podle zdroje je skrytý v nastavení
         r.update(status=self.status.currentData(), sort=self.sort.currentData(), epg=self.epg.isChecked(),
                  logo=self.logo.isChecked(), novod=self.notxt.isChecked())
         return r

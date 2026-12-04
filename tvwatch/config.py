@@ -66,7 +66,7 @@ DEFAULT_CFG = {
     "sources_enabled": None, "sources_custom": [], "filter": {}, "lists": {}, "list_current": "",
     "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 24, "health_timeout": 6,
     "epg_countries": "cz,sk",
-    "countries": ["CZ", "SK"], "countries_browsed": [],
+    "countries": ["CZ", "SK"], "countries_browsed": [], "advanced_filters": False,
 }
 
 

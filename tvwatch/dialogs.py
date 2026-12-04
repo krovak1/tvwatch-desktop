@@ -104,7 +104,12 @@ class SettingsDialog(QDialog):
         f.addRow(T("Souběžných kontrol"), self.health_workers)
         f.addRow(T("Časový limit jedné kontroly"), self.health_timeout)
         f.addRow(T("Země pro EPG (kódy, čárkou)"), self.epg_cc)
-        tip2 = QLabel(T("Nefunkční kanály se po ověření skryjí (volba Skrýt nefunkční na záložce Přehrávání). Zdroje spravujete tlačítkem Zdroje v hlavním okně."))
+        self.adv = QCheckBox(T("Pokročilé: zobrazit filtr a řazení podle zdroje")); self.adv.setChecked(cfg["advanced_filters"])
+        f.addRow(self.adv)
+        self.btn_src = QPushButton(T("Správa zdrojů kanálů… (přidat, odebrat, vlastní playlisty)"))
+        self.btn_src.clicked.connect(lambda: parent.open_sources() if parent is not None and hasattr(parent, "open_sources") else None)
+        f.addRow(self.btn_src)
+        tip2 = QLabel(T("Země vyberete tlačítkem Země v hlavním okně – zdroje se zapnou samy. Nefunkční kanály se po ověření skryjí (volba Skrýt nefunkční na záložce Přehrávání)."))
         tip2.setObjectName("Hint"); tip2.setWordWrap(True); f.addRow(tip2)
         tabs.addTab(page(f), T("Zdroje a aktualizace"))
 
@@ -155,6 +160,7 @@ class SettingsDialog(QDialog):
         c["rec_opts"] = self.rec.get(); c["seg_minutes"] = c["rec_opts"]["seg_minutes"]
         c["epg_enabled"] = self.epg_on.isChecked()
         c["epg_custom"] = ",".join(u.strip() for u in self.epg_url.toPlainText().replace(",", "\n").splitlines() if u.strip())
+        c["advanced_filters"] = self.adv.isChecked()
         c["update_on_start"] = self.upd_start.isChecked(); c["health_mode"] = self.health_mode.currentData()
         c["health_ttl"] = self.health_ttl.value(); c["health_workers"] = self.health_workers.value()
         c["health_timeout"] = self.health_timeout.value(); c["epg_countries"] = self.epg_cc.text().strip() or "cz,sk"
