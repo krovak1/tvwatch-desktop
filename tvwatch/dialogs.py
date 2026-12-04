@@ -106,12 +106,34 @@ class SettingsDialog(QDialog):
         f.addRow(T("Země pro EPG (kódy, čárkou)"), self.epg_cc)
         self.adv = QCheckBox(T("Pokročilé: zobrazit filtr a řazení podle zdroje")); self.adv.setChecked(cfg["advanced_filters"])
         f.addRow(self.adv)
-        self.btn_src = QPushButton(T("Správa zdrojů kanálů… (přidat, odebrat, vlastní playlisty)"))
-        self.btn_src.clicked.connect(lambda: parent.open_sources() if parent is not None and hasattr(parent, "open_sources") else None)
-        f.addRow(self.btn_src)
         tip2 = QLabel(T("Země vyberete tlačítkem Země v hlavním okně – zdroje se zapnou samy. Nefunkční kanály se po ověření skryjí (volba Skrýt nefunkční na záložce Přehrávání)."))
         tip2.setObjectName("Hint"); tip2.setWordWrap(True); f.addRow(tip2)
         tabs.addTab(page(f), T("Zdroje a aktualizace"))
+
+        # Správa zdrojů – přehled aktivních zdrojů + tlačítko pro úpravy
+        f = form()
+        from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem
+        from . import sources as _S
+        hub = getattr(parent, "hub", None)
+        tree = QTreeWidget(); tree.setObjectName("Panel"); tree.setRootIsDecorated(False)
+        tree.setHeaderLabels([T("Zdroj"), T("Kanálů"), T("Aktualizováno"), T("Stav")])
+        tree.setColumnWidth(0, 300); tree.setColumnWidth(1, 70); tree.setColumnWidth(2, 120); tree.setMinimumHeight(260)
+        if hub is not None:
+            for src in _S.all_sources(cfg):
+                if not src["enabled"]:
+                    continue
+                st = hub.status(src["id"])
+                when = datetime.fromtimestamp(st["ts"]).strftime("%d.%m. %H:%M") if st["ts"] else "—"
+                state = (T("chyba: %s") % st["err"][:40]) if st["err"] else (T("OK") if st["n"] else T("čeká"))
+                nm = src["name"] + ("  (%s)" % _S.CAT_COUNTRY.split(" ")[0] if src["cat"] == _S.CAT_COUNTRY else "")
+                tree.addTopLevelItem(QTreeWidgetItem([nm, str(st["n"]) if st["n"] else "", when, state]))
+        f.addRow(tree)
+        self.btn_src = QPushButton(T("Spravovat zdroje… (přidat, odebrat, vlastní playlisty)"))
+        self.btn_src.clicked.connect(lambda: parent.open_sources() if parent is not None and hasattr(parent, "open_sources") else None)
+        f.addRow(self.btn_src)
+        tip3 = QLabel(T("Aktivní jsou zdroje pro vybrané země a Free-TV. Země měníte tlačítkem Země v hlavním okně."))
+        tip3.setObjectName("Hint"); tip3.setWordWrap(True); f.addRow(tip3)
+        tabs.addTab(page(f), T("Správa zdrojů"))
 
         # EPG
         f = form()
