@@ -1,3 +1,4 @@
+import re
 """Katalog zdrojů (playlistů) a jejich nastavení. Bez závislosti na Qt."""
 import hashlib
 
@@ -73,3 +74,15 @@ def all_sources(cfg):
         s["enabled"] = bool(en.get(s["id"], True))
         res.append(s)
     return res
+
+
+def raw_url(u):
+    """Odkaz na stránku souboru na GitHubu (…/blob/…) převede na přímý odkaz na obsah (raw)."""
+    u = (u or "").strip()
+    m = re.match(r"^https?://(?:www\.)?github\.com/([^/]+)/([^/]+)/(?:blob|raw)/(.+)$", u)
+    if m:
+        return "https://raw.githubusercontent.com/%s/%s/%s" % (m.group(1), m.group(2), m.group(3).split("#")[0])
+    m = re.match(r"^https?://gist\.github\.com/([^/]+)/([0-9a-f]+)/?$", u)
+    if m:
+        return "https://gist.githubusercontent.com/%s/%s/raw" % (m.group(1), m.group(2))
+    return u

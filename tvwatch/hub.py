@@ -29,7 +29,7 @@ class SrcLoader(QThread):
                 with open(path, "r", encoding="utf-8", errors="ignore") as f:
                     data = f.read()
             else:
-                req = urllib.request.Request(self.src, headers={"User-Agent": UA})
+                req = urllib.request.Request(S.raw_url(self.src), headers={"User-Agent": UA})
                 with urllib.request.urlopen(req, timeout=25) as r:
                     data = r.read().decode("utf-8", "ignore")
             chans, epg = parse_m3u(data)

@@ -48,7 +48,7 @@ class SourceEditDialog(QDialog):
                 self.name.setText(os.path.splitext(os.path.basename(p))[0])
 
     def test(self):
-        src = self.url.text().strip()
+        src = S.raw_url(self.url.text())
         if not src:
             return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -76,7 +76,7 @@ class SourceEditDialog(QDialog):
         self.accept()
 
     def values(self):
-        return dict(name=self.name.text().strip(), url=self.url.text().strip(),
+        return dict(name=self.name.text().strip(), url=S.raw_url(self.url.text()),
                     cc=self.cc.text().strip().upper(), epg=self.epg.text().strip())
 
 
