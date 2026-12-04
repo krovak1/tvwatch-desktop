@@ -713,7 +713,9 @@ class Win(QMainWindow):
         self.list_cb.clear()
         for n, content in self.cfg["lists"].items():
             self.list_cb.addItem("★ %s  (%d)" % (n, len(content)), "u:" + n)
-        done = set()
+        done = {"CZ", "SK"}
+        n = counts.get("CZ", 0) + counts.get("SK", 0)
+        self.list_cb.addItem("Seznam CZ + SK – Česko a Slovensko%s" % ("  (%d)" % n if n else ""), "c:CZSK")
         for cc, name in S.country_choices():
             if cc in done:
                 continue
@@ -727,7 +729,7 @@ class Win(QMainWindow):
                 idx = i
                 break
         if idx < 0:
-            idx = 0 if self.cfg["lists"] else self.list_cb.findData("c:CZ")
+            idx = 0 if self.cfg["lists"] else self.list_cb.findData("c:CZSK")
         self.list_cb.setCurrentIndex(max(idx, 0))
         self.list_cb.blockSignals(False)
         k, v = self.cur_list()
@@ -739,7 +741,7 @@ class Win(QMainWindow):
         if k:
             self.cfg["list_current"] = "%s:%s" % (k, v)
             self.cfg.save()
-        if k == "c":
+        if k == "c" and v != "CZSK":
             self.ensure_country_loaded(v)
         self.rebuild_groups(); self.refilter()
 
@@ -1005,7 +1007,8 @@ class Win(QMainWindow):
         if self.tab == "lists":
             k, v = self.cur_list()
             if k == "c":
-                return [c for c in self.channels if S.norm_cc(c.get("country")) == v]
+                ccs = {"CZ", "SK"} if v == "CZSK" else {v}
+                return [c for c in self.channels if S.norm_cc(c.get("country")) in ccs]
             return list(self.cfg["lists"].get(v, {}).values()) if k == "u" else []
         if self.tab == "recent":
             return self.cfg["recent"]
