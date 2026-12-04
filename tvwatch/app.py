@@ -290,6 +290,8 @@ class Win(QMainWindow):
         self.list_menu_btn.setMenu(lm)
         lr.addWidget(self.list_cb, 1); lr.addWidget(self.list_menu_btn)
         s.addWidget(self.list_row); self.list_row.hide()
+        self.list_info = QLabel(""); self.list_info.setObjectName("Hint"); self.list_info.setWordWrap(True)
+        s.addWidget(self.list_info); self.list_info.hide()
         self.group_cb = QComboBox(); self.group_cb.currentIndexChanged.connect(self.refilter)
         s.addWidget(self.group_cb)
 
@@ -713,7 +715,7 @@ class Win(QMainWindow):
         self.list_cb.clear()
         for n, content in self.cfg["lists"].items():
             self.list_cb.addItem("★ %s  (%d)" % (n, len(content)), "u:" + n)
-        done = {"CZ", "SK"}
+        done = set()
         n = counts.get("CZ", 0) + counts.get("SK", 0)
         self.list_cb.addItem("Seznam CZ + SK – Česko a Slovensko%s" % ("  (%d)" % n if n else ""), "c:CZSK")
         for cc, name in S.country_choices():
@@ -735,6 +737,32 @@ class Win(QMainWindow):
         k, v = self.cur_list()
         if k:
             self.cfg["list_current"] = "%s:%s" % (k, v)
+
+    def update_list_info(self, total, shown):
+        show = self.tab == "lists"
+        self.list_info.setVisible(show)
+        if not show:
+            return
+        k, v = self.cur_list()
+        if k == "c":
+            ccs = ["CZ", "SK"] if v == "CZSK" else [v]
+            ok = sum(1 for c in self.pool() if self.health.get(c["url"]) is True)
+            dead = sum(1 for c in self.pool() if self.health.get(c["url"]) is False)
+            names = " + ".join(S.country_name(c) for c in ccs)
+            if not total:
+                errs = [self.hub.status(S.country_source_id(c)) for c in ccs]
+                bad = next((e["err"] for e in errs if e["err"]), "")
+                msg = T("Kanály země se načítají… (%s)") % names if not bad else T("Zdroj země %s se nepodařilo načíst: %s") % (names, bad[:60])
+            else:
+                msg = T("%s: %d kanálů · funkčních %d · nefunkčních %d") % (names, total, ok, dead)
+                if shown != total:
+                    msg += T(" · zobrazeno %d") % shown
+            self.list_info.setText(msg)
+        elif k == "u":
+            self.list_info.setText(T("Vlastní seznam: %d kanálů. Přidáte je pravým tlačítkem na kanálu, nebo přetažením.") % total
+                                   if total else T("Seznam je prázdný. Kanál přidáte pravým tlačítkem na kanálu v záložce Vše, nebo přetažením."))
+        else:
+            self.list_info.setText(T("Vytvořte vlastní seznam (⋯ vpravo) nebo vyberte seznam země."))
 
     def on_list_changed(self, *_):
         k, v = self.cur_list()
@@ -1064,7 +1092,7 @@ class Win(QMainWindow):
                     and q != (ch.get("country") or "").lower():
                 continue
             dead = self.health.get(ch["url"]) is False
-            if hide_dead and dead and self.tab == "all":
+            if hide_dead and dead and (self.tab == "all" or (self.tab == "lists" and self.cur_list()[0] == "c")):
                 continue
             if active and not self.passes_filter(ch, f):
                 continue
@@ -1085,6 +1113,7 @@ class Win(QMainWindow):
         elif order == "quality":
             rk = {"4K": 0, "FHD": 1, "HD": 2, "": 3, "SD": 4}
             rows.sort(key=lambda c: (rk.get(c.get("quality", ""), 3), c["name"].lower()))
+        self.update_list_info(len(pool), len(rows))
         self.lst.setUpdatesEnabled(False)
         self.lst.clear()
         for ch in rows:
