@@ -1,5 +1,5 @@
 Name:           tvwatch
-Version:        3.2
+Version:        3.3
 Release:        1%{?dist}
 Summary:        IPTV přehrávač s EPG, nahráváním a plánováním
 License:        MIT
@@ -40,6 +40,11 @@ done
 %{_datadir}/icons/hicolor/*/apps/tvwatch.png
 
 %changelog
+* Fri Dec 04 2026 Marek Chromý <marek@localhost> - 3.3-1
+- Jednoduchý výběr zemí (tlačítko Země), zdroje vždy zapnuté
+- Záložka Seznamy: automatické seznamy podle zemí + vlastní seznamy
+- Odkazy na GitHub (blob) se převádějí na raw
+
 * Sun Nov 29 2026 Marek Chromý <marek@localhost> - 3.2-1
 - Tlačítko řazení kanálů (název A–Z/Z–A, země, skupina, zdroj, stav, kvalita)
 

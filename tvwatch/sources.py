@@ -16,8 +16,7 @@ COUNTRY_NAMES = {
     "BY": "Bělorusko", "LT": "Litva", "LV": "Lotyšsko", "EE": "Estonsko", "MK": "Severní Makedonie", "AE": "SAE",
     "SA": "Saúdská Arábie", "EG": "Egypt", "IR": "Írán", "IL": "Izrael", "NZ": "Nový Zéland", "MT": "Malta",
 }
-IPTV_COUNTRIES = ["cz", "sk", "de", "at", "pl", "hu", "uk", "us", "fr", "es", "it", "ch", "nl", "be", "dk", "se",
-                  "no", "fi", "ie", "pt", "gr", "tr", "ua", "ru", "ro", "bg", "hr", "si", "rs", "ca", "au"]
+IPTV_COUNTRIES = ["cz", "sk"] + [k.lower() for k in COUNTRY_NAMES if k not in ("CZ", "SK", "GB")]
 IPTV_LANGS = {"ces": "Čeština", "slk": "Slovenština", "eng": "Angličtina", "deu": "Němčina", "pol": "Polština",
               "hun": "Maďarština", "fra": "Francouzština", "spa": "Španělština", "ita": "Italština", "rus": "Ruština"}
 IPTV_CATS = {"news": "Zprávy", "sports": "Sport", "movies": "Filmy", "series": "Seriály", "music": "Hudba",
@@ -32,6 +31,29 @@ CAT_TOPIC = "Kategorie (iptv-org)"
 CAT_BIG = "Velké seznamy"
 CAT_CUSTOM = "Vlastní zdroje"
 CATEGORY_ORDER = [CAT_RECOMMENDED, CAT_COUNTRY, CAT_LANG, CAT_TOPIC, CAT_BIG, CAT_CUSTOM]
+
+
+def norm_cc(c):
+    c = (c or "").strip().upper()
+    return "UK" if c == "GB" else c
+
+
+def country_choices():
+    """[(KOD, název)] všech nabízených zemí, Česko a Slovensko první, zbytek podle abecedy."""
+    rest = sorted(((k, v) for k, v in COUNTRY_NAMES.items() if k not in ("CZ", "SK", "GB")), key=lambda kv: kv[1].lower())
+    return [("CZ", COUNTRY_NAMES["CZ"]), ("SK", COUNTRY_NAMES["SK"])] + rest
+
+
+def selected_countries(cfg):
+    return {norm_cc(c) for c in (cfg["countries"] or [])}
+
+
+def browsed_countries(cfg):
+    return {norm_cc(c) for c in (cfg["countries_browsed"] or [])}
+
+
+def country_source_id(cc):
+    return "iptvorg-cc-" + norm_cc(cc).lower()
 
 
 def country_name(code):
@@ -62,12 +84,19 @@ def catalog():
 
 
 def all_sources(cfg):
-    """Vestavěné + vlastní zdroje s příznakem enabled."""
+    """Vestavěné + vlastní zdroje s příznakem enabled.
+    Free-TV je zapnutý vždy, seznamy zemí iptv-org se zapínají automaticky podle vybraných zemí."""
     en = cfg["sources_enabled"] or {}
+    want = selected_countries(cfg) | browsed_countries(cfg)
     res = []
     for s in catalog():
         s = dict(s); s["builtin"] = True
-        s["enabled"] = bool(en.get(s["id"], s.get("default", False)))
+        if s["id"] == "freetv":
+            s["enabled"] = True
+        elif s["cat"] == CAT_COUNTRY:
+            s["enabled"] = norm_cc(s.get("cc")) in want
+        else:
+            s["enabled"] = bool(en.get(s["id"], s.get("default", False)))
         res.append(s)
     for c in cfg["sources_custom"]:
         s = dict(c); s.update(builtin=True and False, cat=CAT_CUSTOM)

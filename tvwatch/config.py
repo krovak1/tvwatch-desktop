@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "3.2"
+VERSION = "3.3"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")
@@ -66,6 +66,7 @@ DEFAULT_CFG = {
     "sources_enabled": None, "sources_custom": [], "filter": {}, "lists": {}, "list_current": "",
     "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 24, "health_timeout": 6,
     "epg_countries": "cz,sk",
+    "countries": ["CZ", "SK"], "countries_browsed": [],
 }
 
 

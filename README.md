@@ -19,12 +19,12 @@ python run.py
 ## Sestavení
 - Linux: `./build-deb.sh`, `./build-rpm.sh`
 - Windows: `windows\build-windows.bat` (PyInstaller + NSIS)
-- Vydání: `git tag v3.2 && git push --tags` – GitHub Actions sestaví vše a vytvoří Release.
+- Vydání: `git tag v3.3 && git push --tags` – GitHub Actions sestaví vše a vytvoří Release.
 
 Licence: MIT.
 
 ---
-# TV Watch 3.2
+# TV Watch 3.3
 
 IPTV přehrávač s programem (EPG), nahráváním a plánováním (PyQt6).
 
@@ -62,6 +62,6 @@ G program • I statistiky • W mini • T vždy nahoře • Ctrl+↑/↓ hlasi
 
 ## Windows instalátor (NSIS)
 `windows\build-windows.bat` sestaví EXE, přibalí ffmpeg a (je-li nainstalován NSIS, `winget install NSIS.NSIS`)
-vyrobí `installer\TVWatch-3.2-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
+vyrobí `installer\TVWatch-3.3-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
 komponenty (aplikace, ffmpeg, Start menu, plocha, spouštění při přihlášení), složka, odinstalace s dotazem na nastavení.
-Tichá instalace: `TVWatch-3.2-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
+Tichá instalace: `TVWatch-3.3-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).

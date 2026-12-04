@@ -29,7 +29,7 @@ from .style import build_style
 from .icons import icon
 from .widgets import ChannelDelegate
 from .hub import SourceHub
-from .sourcesui import SourcesDialog, FilterDialog, sort_options
+from .sourcesui import SourcesDialog, FilterDialog, CountryDialog, sort_options
 from . import sources as S
 from .config import THEMES, ACCENTS
 from .m3u import merge_duplicates
@@ -250,7 +250,7 @@ class Win(QMainWindow):
         s.addLayout(head)
 
         row = QHBoxLayout(); row.setSpacing(8)
-        self.btn_sources = self.mkbtn("", self.open_sources, T("Správce zdrojů – přidat, odebrat, zapnout, aktualizovat"))
+        self.btn_sources = self.mkbtn("", self.open_countries, T("Vyberte země, jejichž kanály chcete vidět"))
         self.btn_sources.setIconSize(QSize(17, 17)); self.set_btn_icon(self.btn_sources, "layers")
         self.btn_update = self.mkicon("refresh", self.update_sources, T("Aktualizovat zdroje a zkontrolovat funkčnost kanálů"), "IconBox")
         self.btn_filter = self.mkbtn("", self.open_filters, T("Podrobné filtry"))
@@ -463,7 +463,7 @@ class Win(QMainWindow):
         m.addAction(self.act_top)
         m.addAction("🗗 " + T("Mini přehrávač (W)"), self.toggle_mini)
         m.addSeparator()
-        m.addAction("🧩 " + T("Zdroje kanálů…"), self.open_sources)
+        m.addAction("🧩 " + T("Pokročilé: zdroje kanálů…"), self.open_sources)
         m.addAction("🔄 " + T("Aktualizovat zdroje a funkčnost"), self.update_sources)
         m.addAction("🩺 " + T("Zkontrolovat funkčnost kanálů"), self.start_health)
         m.addAction("🔄 " + T("Aktualizovat EPG"), lambda: self.refresh_epg(True))
@@ -528,8 +528,9 @@ class Win(QMainWindow):
 
     # ------------------------------------------------------------ zdroje a aktualizace
     def update_source_buttons(self):
-        n = len(self.hub.enabled())
-        self.btn_sources.setText(" " + T("Zdroje") + " · %d" % n)
+        cc = list(S.selected_countries(self.cfg))
+        label = ", ".join(sorted(cc, key=lambda x: (x not in ("CZ", "SK"), x))[:4]) + ("…" if len(cc) > 4 else "")
+        self.btn_sources.setText(" " + T("Země") + (" · " + label if label else ""))
         a = self.filter_active()
         self.btn_filter.setText(" " + T("Filtry") + (" · %d" % a if a else ""))
         self.btn_filter.setProperty("active", bool(a))
@@ -586,6 +587,7 @@ class Win(QMainWindow):
                              country=c.get("country", ""), lang=c.get("lang", ""), quality=c.get("quality", ""),
                              srcs=c.get("srcs", []))
         self.rebuild_channels()
+        self.refill_lists()
         self.rebuild_groups()
         self.refilter()
         self.update_source_buttons()
@@ -595,6 +597,23 @@ class Win(QMainWindow):
                 self._auto_done = True
                 if self.cfg["autoplay_last"] and not self.current and self.cfg["last_channel"]:
                     self.play_channel(self.cfg["last_channel"])
+
+    def open_countries(self):
+        old = S.selected_countries(self.cfg)
+        d = CountryDialog(old, self)
+        if not d.exec():
+            return
+        codes = d.values() or ["CZ", "SK"]
+        self.cfg["countries"] = codes
+        self.cfg.save()
+        self.hub.load_cache()
+        new = S.selected_countries(self.cfg) - old
+        ids = {S.country_source_id(c) for c in new}
+        self.apply_sources()
+        if ids:
+            self._health_after = self.cfg["health_mode"] != "off"
+            self.upd_label.show(); self.upd_bar.show(); self.upd_bar.setRange(0, 0)
+            self.hub.refresh(ids)
 
     def open_sources(self):
         d = SourcesDialog(self.hub, self.cfg, self)
@@ -632,6 +651,13 @@ class Win(QMainWindow):
         self.update_source_buttons()
         self.refilter()
 
+    def in_scope(self, ch, scope):
+        """Patří kanál do vybraných zemí? Kanály vlastních zdrojů bez země se zobrazí vždy."""
+        cc = S.norm_cc(ch.get("country"))
+        if cc:
+            return cc in scope
+        return any(str(x).startswith("c-") for x in ch.get("srcs", []))
+
     def filter_active(self):
         f = self.cfg["filter"] or {}
         n = sum(1 for k in ("srcs", "countries", "groups", "langs", "quality") if f.get(k))
@@ -665,24 +691,72 @@ class Win(QMainWindow):
         return True
 
     # ------------------------------------------------------------ seznamy kanálů
+    def cur_list(self):
+        """('u', název) pro vlastní seznam, ('c', KOD) pro seznam země, (None, None) když nic."""
+        d = self.list_cb.currentData()
+        if not d or ":" not in d:
+            return (None, None)
+        k, v = d.split(":", 1)
+        return (k, v)
+
+    def cur_user_list(self):
+        k, v = self.cur_list()
+        return v if k == "u" and v in self.cfg["lists"] else None
+
     def refill_lists(self):
-        cur = self.cfg["list_current"]
+        cur = self.cfg["list_current"] or ""
+        counts = {}
+        for c in self.channels:
+            cc = S.norm_cc(c.get("country"))
+            if cc:
+                counts[cc] = counts.get(cc, 0) + 1
         self.list_cb.blockSignals(True)
         self.list_cb.clear()
-        for n in self.cfg["lists"]:
-            self.list_cb.addItem(n)
-        if self.list_cb.count() == 0:
-            self.list_cb.addItem(T("(žádný seznam – vytvořte přes ⋯)"))
-        self.list_cb.setCurrentIndex(max(self.list_cb.findText(cur), 0))
+        for n, content in self.cfg["lists"].items():
+            self.list_cb.addItem("★ %s  (%d)" % (n, len(content)), "u:" + n)
+        done = set()
+        for cc, name in S.country_choices():
+            if cc in done:
+                continue
+            done.add(cc)
+            n = counts.get(cc, 0)
+            self.list_cb.addItem("Seznam %s – %s%s" % (cc, name, "  (%d)" % n if n else ""), "c:" + cc)
+        idx = -1
+        for i in range(self.list_cb.count()):
+            d = self.list_cb.itemData(i)
+            if cur == d or (":" not in cur and d == "u:" + cur):
+                idx = i
+                break
+        if idx < 0:
+            idx = 0 if self.cfg["lists"] else self.list_cb.findData("c:CZ")
+        self.list_cb.setCurrentIndex(max(idx, 0))
         self.list_cb.blockSignals(False)
-        if self.cfg["lists"] and self.list_cb.currentText() in self.cfg["lists"]:
-            self.cfg["list_current"] = self.list_cb.currentText()
+        k, v = self.cur_list()
+        if k:
+            self.cfg["list_current"] = "%s:%s" % (k, v)
 
     def on_list_changed(self, *_):
-        if self.list_cb.currentText() in self.cfg["lists"]:
-            self.cfg["list_current"] = self.list_cb.currentText()
+        k, v = self.cur_list()
+        if k:
+            self.cfg["list_current"] = "%s:%s" % (k, v)
             self.cfg.save()
+        if k == "c":
+            self.ensure_country_loaded(v)
         self.rebuild_groups(); self.refilter()
+
+    def ensure_country_loaded(self, cc):
+        """Seznam jiné země než vybrané: zdroj se sám zapne, stáhne a ověří."""
+        if cc in S.selected_countries(self.cfg) or cc in S.browsed_countries(self.cfg):
+            return
+        br = [c for c in self.cfg["countries_browsed"] if S.norm_cc(c) != cc] + [cc]
+        self.cfg["countries_browsed"] = br[-5:]
+        self.cfg.save()
+        self.hub.load_cache()
+        self.apply_sources()
+        self.set_status(T("Načítám kanály země %s…") % S.country_name(cc))
+        self._health_after = self.cfg["health_mode"] != "off"
+        self.upd_label.show(); self.upd_bar.show(); self.upd_bar.setRange(0, 0)
+        self.hub.refresh({S.country_source_id(cc)})
 
     def new_list(self, ch=None):
         name, ok = QInputDialog.getText(self, T("Nový seznam"), T("Název seznamu:"))
@@ -693,7 +767,7 @@ class Win(QMainWindow):
             self.set_status(T("Seznam s tímto názvem už existuje."))
             return name
         self.cfg["lists"][name] = {}
-        self.cfg["list_current"] = name
+        self.cfg["list_current"] = "u:" + name
         if isinstance(ch, dict):
             self.add_to_list(name, ch, quiet=True)
         self.cfg.save(); self.refill_lists()
@@ -701,19 +775,20 @@ class Win(QMainWindow):
         return name
 
     def rename_list(self):
-        old = self.list_cb.currentText()
-        if old not in self.cfg["lists"]:
+        old = self.cur_user_list()
+        if not old:
+            self.set_status(T("Seznamy zemí nejdou přejmenovat – jen vlastní seznamy (★)."))
             return
         name, ok = QInputDialog.getText(self, T("Přejmenovat seznam"), T("Nový název:"), text=old)
         name = name.strip()
         if ok and name and name != old and name not in self.cfg["lists"]:
             self.cfg["lists"] = {(name if k == old else k): v for k, v in self.cfg["lists"].items()}
-            self.cfg["list_current"] = name
-            self.cfg.save(); self.refill_lists()
+            self.cfg["list_current"] = "u:" + name
+            self.cfg.save(); self.refill_lists(); self.rebuild_groups(); self.refilter()
 
     def delete_list(self):
-        old = self.list_cb.currentText()
-        if old in self.cfg["lists"] and QMessageBox.question(
+        old = self.cur_user_list()
+        if old and QMessageBox.question(
                 self, T("Smazat seznam"), T("Smazat seznam „%s“ (kanály se nesmažou)?") % old) == QMessageBox.StandardButton.Yes:
             del self.cfg["lists"][old]
             self.cfg["list_current"] = ""
@@ -752,9 +827,9 @@ class Win(QMainWindow):
             QMessageBox.warning(self, APP_NAME, str(e))
 
     def export_list(self):
-        n = self.list_cb.currentText()
-        if n in self.cfg["lists"]:
-            self.write_m3u(list(self.cfg["lists"][n].values()), n)
+        k, v = self.cur_list()
+        if k:
+            self.write_m3u(self.pool(), v)
 
     def export_visible(self):
         self.write_m3u([self.lst.item(i).data(UR) for i in range(self.lst.count())], "kanaly")
@@ -929,7 +1004,10 @@ class Win(QMainWindow):
         if self.tab == "fav":
             return list(self.cfg["favorites"].values())
         if self.tab == "lists":
-            return list(self.cfg["lists"].get(self.list_cb.currentText(), {}).values())
+            k, v = self.cur_list()
+            if k == "c":
+                return [c for c in self.channels if S.norm_cc(c.get("country")) == v]
+            return list(self.cfg["lists"].get(v, {}).values()) if k == "u" else []
         if self.tab == "recent":
             return self.cfg["recent"]
         return self.channels
@@ -974,7 +1052,10 @@ class Win(QMainWindow):
         active = self.filter_active()
         rows = []
         pool = self.pool()
+        scope = S.selected_countries(self.cfg) if self.tab == "all" else None
         for ch in pool:
+            if scope and not self.in_scope(ch, scope):
+                continue
             if g and self.grp(ch) != g:
                 continue
             if q and q not in ch["name"].lower() and q not in ch["group"].lower() and q not in S.country_name(ch.get("country", "")).lower() \
@@ -1014,9 +1095,10 @@ class Win(QMainWindow):
         self.lst.setUpdatesEnabled(True)
         txt = T("%d kanálů") % len(rows)
         if active or g or q:
-            txt = T("%d z %d kanálů") % (len(rows), len(pool))
+            total = len([c for c in pool if not scope or self.in_scope(c, scope)])
+            txt = T("%d z %d kanálů") % (len(rows), total)
         self.count.setText(txt)
-        can_drag = self.tab in ("fav", "lists") and not q and not g and not active and order == "list"
+        can_drag = (self.tab == "fav" or (self.tab == "lists" and self.cur_user_list())) and not q and not g and not active and order == "list"
         self.lst.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove if can_drag
                                  else QAbstractItemView.DragDropMode.NoDragDrop)
 
@@ -1025,17 +1107,17 @@ class Win(QMainWindow):
         self.lst.viewport().update()
 
     def on_rows_moved(self, *_):
-        if self.tab not in ("fav", "lists"):
+        if self.tab not in ("fav", "lists") or (self.tab == "lists" and not self.cur_user_list()):
             return
         order = [self.lst.item(i).data(UR)["url"] for i in range(self.lst.count())]
-        store = self.cfg["favorites"] if self.tab == "fav" else self.cfg["lists"].setdefault(self.list_cb.currentText(), {})
+        store = self.cfg["favorites"] if self.tab == "fav" else self.cfg["lists"].setdefault(self.cur_user_list(), {})
         new = {u: store[u] for u in order if u in store}
         for u, v in store.items():
             new.setdefault(u, v)
         if self.tab == "fav":
             self.cfg["favorites"] = new
         else:
-            self.cfg["lists"][self.list_cb.currentText()] = new
+            self.cfg["lists"][self.cur_user_list()] = new
         self.cfg.save()
 
     def set_item_icon(self, it, ch):
@@ -1394,7 +1476,7 @@ class Win(QMainWindow):
             list_acts[act] = ln
         sub.addSeparator()
         a_newlist = sub.addAction(T("Nový seznam…"))
-        a_unlist = menu.addAction(T("Odebrat z tohoto seznamu")) if self.tab == "lists" else None
+        a_unlist = menu.addAction(T("Odebrat z tohoto seznamu")) if (self.tab == "lists" and self.cur_user_list()) else None
         a_epg = menu.addAction(T("📺 Program kanálu…"))
         a_rec = menu.addAction(T("🔴 Nahrát tento kanál"))
         a_recopt = menu.addAction(T("Nahrát s parametry…"))
@@ -1411,7 +1493,7 @@ class Win(QMainWindow):
             else:
                 self.add_to_list(ln, ch)
         elif a == a_newlist: self.new_list(ch)
-        elif a_unlist is not None and a == a_unlist: self.remove_from_list(self.list_cb.currentText(), ch)
+        elif a_unlist is not None and a == a_unlist: self.remove_from_list(self.cur_user_list(), ch)
         elif a == a_epg: self.open_epg()
         elif a == a_rec: self.start_recording(ch)
         elif a == a_recopt: self.record_with_options(ch)
@@ -1577,6 +1659,8 @@ class Win(QMainWindow):
         mode = self.cfg["health_mode"]
         index = {c["url"]: c for c in self.raw_channels}
         keep = set(self.cfg["favorites"]) | {u for l in self.cfg["lists"].values() for u in l}
+        scope = S.selected_countries(self.cfg) | S.browsed_countries(self.cfg)
+        index = {u: c for u, c in index.items() if u in keep or self.in_scope(c, scope)}
         urls = [u for u in index if u in keep] if mode == "fav" else \
             [u for u in index if u in keep] + [u for u in index if u not in keep]
         ttl = self.cfg["health_ttl"] * 60

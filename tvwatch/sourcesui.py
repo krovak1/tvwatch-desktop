@@ -145,6 +145,8 @@ class SourcesDialog(QDialog):
         self.tree.clear()
         cats = {}
         for s in self.all():
+            if s["cat"] == S.CAT_COUNTRY:
+                continue          # země se vybírají tlačítkem „Země“
             if q and q not in s["name"].lower() and q not in (s.get("url") or "").lower():
                 continue
             top = cats.get(s["cat"])
@@ -355,3 +357,60 @@ class FilterDialog(QDialog):
         r.update(status=self.status.currentData(), sort=self.sort.currentData(), epg=self.epg.isChecked(),
                  logo=self.logo.isChecked(), novod=self.notxt.isChecked())
         return r
+
+
+class CountryDialog(QDialog):
+    """Jednoduchý výběr zemí: zaškrtněte, jaké země chcete vidět. Zdroje se zapnou samy."""
+
+    def __init__(self, selected, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(T("Země"))
+        self.resize(420, 560)
+        v = QVBoxLayout(self); v.setContentsMargins(20, 18, 20, 16); v.setSpacing(10)
+        t = QLabel(T("Které země chcete sledovat?")); t.setObjectName("Title"); v.addWidget(t)
+        sub = QLabel(T("Zaškrtněte země – kanály se načtou a zobrazí samy. Ostatní země najdete na záložce Seznamy."))
+        sub.setObjectName("Sub"); sub.setWordWrap(True); v.addWidget(sub)
+        self.search = QLineEdit(); self.search.setObjectName("Search"); self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText(T("Hledat zemi…")); self.search.textChanged.connect(self.fill)
+        v.addWidget(self.search)
+        self.lw = QListWidget(); v.addWidget(self.lw, 1)
+        self.sel = {S.norm_cc(c) for c in selected}
+        self.lw.itemChanged.connect(self.on_item)
+        row = QHBoxLayout()
+        b1 = QPushButton(T("Jen CZ + SK")); b1.clicked.connect(lambda: self.preset({"CZ", "SK"}))
+        b2 = QPushButton(T("Zrušit výběr")); b2.clicked.connect(lambda: self.preset(set()))
+        row.addWidget(b1); row.addWidget(b2); row.addStretch()
+        v.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.fill()
+
+    def on_item(self, it):
+        cc = it.data(Qt.ItemDataRole.UserRole)
+        if it.checkState() == Qt.CheckState.Checked:
+            self.sel.add(cc)
+        else:
+            self.sel.discard(cc)
+
+    def preset(self, codes):
+        self.sel = set(codes)
+        self.fill()
+
+    def fill(self, *_):
+        q = self.search.text().strip().lower()
+        self.lw.blockSignals(True)
+        self.lw.clear()
+        for cc, name in S.country_choices():
+            if q and q not in name.lower() and q != cc.lower():
+                continue
+            it = QListWidgetItem("%s  (%s)" % (name, cc))
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if cc in self.sel else Qt.CheckState.Unchecked)
+            it.setData(Qt.ItemDataRole.UserRole, cc)
+            self.lw.addItem(it)
+        self.lw.blockSignals(False)
+
+    def values(self):
+        order = [cc for cc, _ in S.country_choices()]
+        return [cc for cc in order if cc in self.sel]
