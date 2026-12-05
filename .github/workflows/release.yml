@@ -29,34 +29,42 @@ jobs:
           name: linux
           path: out/*
 
-  windows:
+  windows-installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - name: NSIS
         run: choco install nsis -y --no-progress
-      - name: Sestavit portable verzi
-        shell: powershell
-        run: ./windows/build-windows.ps1
       - name: Sestavit online instalátor (NSIS)
         shell: powershell
         run: ./windows/build-online.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
-          path: |
-            windows/online/out/*.exe
-            TVWatch-*-portable.zip
+          name: windows-installer
+          path: windows/online/out/*.exe
+
+  windows-portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sestavit portable verzi
+        shell: powershell
+        run: ./windows/build-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: TVWatch-*-portable.zip
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [linux, windows-installer, windows-portable]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - run: ls -la artifacts
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
