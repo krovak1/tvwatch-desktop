@@ -1,29 +1,3 @@
-# TV Watch (desktop – Linux a Windows)
-
-IPTV přehrávač v PyQt6: více zdrojů playlistů (Free-TV, iptv-org, vlastní), kontrola funkčnosti kanálů,
-filtry a řazení, oblíbené a seznamy, EPG jako časová osa, nahrávání s parametry a profily (ffmpeg),
-plánování, timeshift. Android verze: repozitář `tvwatch-android`.
-
-## Instalace
-Hotové balíčky jsou v [Releases](../../releases):
-- Fedora: `sudo dnf install ./tvwatch-*.noarch.rpm`
-- Debian/Ubuntu: `sudo apt install ./tvwatch_*_all.deb`
-- Windows: `TVWatch-*-setup.exe` (nebo `TVWatch-*-portable.zip`)
-
-## Spuštění ze zdrojů
-```bash
-pip install -r requirements.txt
-python run.py
-```
-
-## Sestavení
-- Linux: `./build-deb.sh`, `./build-rpm.sh`
-- Windows: `windows\build-windows.bat` (PyInstaller + NSIS)
-- Vydání: `git tag v3.3 && git push --tags` – GitHub Actions sestaví vše a vytvoří Release.
-
-Licence: MIT.
-
----
 # TV Watch 3.3
 
 IPTV přehrávač s programem (EPG), nahráváním a plánováním (PyQt6).
@@ -65,3 +39,6 @@ G program • I statistiky • W mini • T vždy nahoře • Ctrl+↑/↓ hlasi
 vyrobí `installer\TVWatch-3.3-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
 komponenty (aplikace, ffmpeg, Start menu, plocha, spouštění při přihlášení), složka, odinstalace s dotazem na nastavení.
 Tichá instalace: `TVWatch-3.3-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
+
+## Vzdálené ovládání z mobilu
+Nastavení → Vzdálené ovládání: PIN a adresa PC. Mobilní aplikace TV Watch (Android) PC najde v téže Wi-Fi, ovládá přehrávání a umí na PC poslat kanál. Porty: 47801/TCP (API), 47800/UDP (vyhledání). Spojení je nešifrované – jen domácí síť.

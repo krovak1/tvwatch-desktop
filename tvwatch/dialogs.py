@@ -110,6 +110,25 @@ class SettingsDialog(QDialog):
         tip2.setObjectName("Hint"); tip2.setWordWrap(True); f.addRow(tip2)
         tabs.addTab(page(f), T("Zdroje a aktualizace"))
 
+        # Vzdálené ovládání z mobilu
+        f = form()
+        from . import remote as _R
+        self.rem_on = QCheckBox(T("Povolit ovládání z mobilní aplikace v téže Wi-Fi síti")); self.rem_on.setChecked(cfg["remote_enabled"])
+        f.addRow(self.rem_on)
+        self.rem_name = QLineEdit(cfg["remote_name"]); self.rem_name.setPlaceholderText(T("Název počítače v mobilu (volitelné)"))
+        f.addRow(T("Název"), self.rem_name)
+        import random as _rnd
+        if not cfg["remote_pin"]:
+            cfg["remote_pin"] = "%06d" % _rnd.SystemRandom().randrange(1000000)
+        self.rem_pin = QLineEdit(cfg["remote_pin"]); self.rem_pin.setMaxLength(12)
+        f.addRow(T("PIN"), self.rem_pin)
+        ips = ", ".join(_R.local_ips()) or "?"
+        info = QLabel(T("Do mobilní aplikace zadejte PIN. Počítač se najde sám; když ne, zadejte adresu: %s (port %d). "
+                        "Spojení není šifrované, používejte jen v domácí síti. Případně povolte porty %d (TCP) a %d (UDP) ve firewallu.")
+                      % (ips, _R.HTTP_PORT, _R.HTTP_PORT, _R.UDP_PORT))
+        info.setObjectName("Hint"); info.setWordWrap(True); f.addRow(info)
+        tabs.addTab(page(f), T("Vzdálené ovládání"))
+
         # Správa zdrojů – přehled aktivních zdrojů + tlačítko pro úpravy
         f = form()
         from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem
@@ -183,6 +202,9 @@ class SettingsDialog(QDialog):
         c["epg_enabled"] = self.epg_on.isChecked()
         c["epg_custom"] = ",".join(u.strip() for u in self.epg_url.toPlainText().replace(",", "\n").splitlines() if u.strip())
         c["advanced_filters"] = self.adv.isChecked()
+        c["remote_enabled"] = self.rem_on.isChecked()
+        c["remote_name"] = self.rem_name.text().strip()
+        c["remote_pin"] = self.rem_pin.text().strip() or c["remote_pin"]
         c["update_on_start"] = self.upd_start.isChecked(); c["health_mode"] = self.health_mode.currentData()
         c["health_ttl"] = self.health_ttl.value(); c["health_workers"] = self.health_workers.value()
         c["health_timeout"] = self.health_timeout.value(); c["epg_countries"] = self.epg_cc.text().strip() or "cz,sk"

@@ -41,6 +41,7 @@ from .epgview import EpgPage
 from .recui import RecordingsPage, RecordDialog
 from .workers import load_health, Loader, LogoWorker, EpgWorker, HealthWorker, FfmpegJob, DirectJob, ModeProbe
 from .dialogs import SettingsDialog, ScheduleDialog
+from .remote import RemoteServer
 
 log = logging.getLogger("tvwatch")
 UR = Qt.ItemDataRole.UserRole
@@ -124,6 +125,7 @@ class Win(QMainWindow):
         self.player.setAudioOutput(self.audio)
         self.audio.setVolume(self.cfg["volume"] / 100)
         self.audio.setMuted(self.cfg["muted"])
+        self.remote_init()
         self.player.errorOccurred.connect(self.on_player_error)
         self.player.playbackStateChanged.connect(self.on_state)
         self.player.mediaStatusChanged.connect(self.on_media_status)
@@ -1734,6 +1736,85 @@ class Win(QMainWindow):
         self.refilter()
 
     # ------------------------------------------------------------ dialogy / menu
+    # ------------------------------------------------------------ vzdálené ovládání z mobilu
+    def remote_pin(self):
+        if not self.cfg["remote_pin"]:
+            import random
+            self.cfg["remote_pin"] = "%06d" % random.SystemRandom().randrange(1000000)
+            self.cfg.save()
+        return self.cfg["remote_pin"]
+
+    def remote_name(self):
+        import socket
+        return self.cfg["remote_name"] or ("TV Watch – " + socket.gethostname())
+
+    def remote_init(self):
+        self.remote = RemoteServer(self.remote_pin, self.remote_name, VERSION, self)
+        self.remote.request.connect(self.on_remote)
+        self.apply_remote()
+
+    def apply_remote(self):
+        if self.cfg["remote_enabled"]:
+            self.remote.start()
+        else:
+            self.remote.stop()
+
+    def remote_state(self):
+        c = self.current
+        return {"ok": True, "name": self.remote_name(),
+                "current": ({"name": c["name"], "url": c["url"], "logo": c.get("logo", ""), "group": c.get("group", "")} if c else None),
+                "playing": self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState,
+                "volume": int(self.cfg["volume"]), "muted": bool(self.audio.isMuted()), "fullscreen": self.isFullScreen()}
+
+    def on_remote(self, r):
+        try:
+            d, op = r.data, r.op
+            if op == "state":
+                r.res = self.remote_state()
+            elif op == "channels":
+                scope = S.selected_countries(self.cfg)
+                allc = str(d.get("all", "")) in ("1", "true")
+                favs = set(self.cfg["favorites"])
+                out = [{"name": c["name"], "url": c["url"], "group": c.get("group", ""), "logo": c.get("logo", ""),
+                        "country": c.get("country", ""), "fav": c["url"] in favs}
+                       for c in self.channels if allc or self.in_scope(c, scope) or c["url"] in favs]
+                r.res = {"ok": True, "channels": out}
+            elif op in ("play", "cast"):
+                url = str(d.get("url", ""))
+                if not url.startswith(("http://", "https://", "rtmp://", "rtsp://", "udp://")):
+                    r.res = {"ok": False, "error": "bad url"}
+                else:
+                    ch = next((c for c in self.channels if c["url"] == url), None)
+                    if ch is None:
+                        ch = {"name": str(d.get("name") or url)[:120], "url": url, "group": T("Z mobilu"), "logo": str(d.get("logo") or ""),
+                              "tvg_id": "", "country": "", "src": "remote", "srcs": ["remote"], "quality": "", "alts": []}
+                    self.play_channel(ch)
+                    r.res = self.remote_state()
+            elif op == "cmd":
+                cmd = str(d.get("cmd", ""))
+                if cmd == "toggle": self.toggle_play()
+                elif cmd == "pause": self.player.pause()
+                elif cmd == "play":
+                    if self.current: self.player.play()
+                elif cmd == "stop": self.player.stop()
+                elif cmd == "next": self.next_channel()
+                elif cmd == "prev": self.prev_channel()
+                elif cmd == "mute": self.toggle_mute()
+                elif cmd == "fullscreen": self.toggle_fs()
+                elif cmd == "volume":
+                    self.vol.setValue(max(0, min(100, int(d.get("value", 50)))))
+                elif cmd == "vol_up": self.vol.setValue(min(100, self.vol.value() + 5))
+                elif cmd == "vol_down": self.vol.setValue(max(0, self.vol.value() - 5))
+                else:
+                    r.res = {"ok": False, "error": "unknown cmd"}
+                    return
+                r.res = self.remote_state()
+        except Exception as e:
+            log.exception("remote")
+            r.res = {"ok": False, "error": str(e)}
+        finally:
+            r.ev.set()
+
     def open_settings(self):
         old_lang = self.cfg["lang"]
         d = SettingsDialog(self.cfg, self.modes, self)
@@ -1741,6 +1822,7 @@ class Win(QMainWindow):
             autostart = d.apply()
             set_autostart(autostart)
             self.cfg.save()
+            self.apply_remote()
             self.apply_theme()
             self.start_probe()
             self.rebuild_channels(); self.refilter()

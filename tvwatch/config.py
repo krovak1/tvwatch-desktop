@@ -67,6 +67,7 @@ DEFAULT_CFG = {
     "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 24, "health_timeout": 6,
     "epg_countries": "cz,sk",
     "countries": ["CZ", "SK"], "countries_browsed": [], "advanced_filters": False,
+    "remote_enabled": True, "remote_pin": "", "remote_name": "",
 }
 
 
