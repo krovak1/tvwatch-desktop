@@ -1,5 +1,5 @@
 Name:           tvwatch
-Version:        3.3
+Version:        3.4
 Release:        1%{?dist}
 Summary:        IPTV přehrávač s EPG, nahráváním a plánováním
 License:        MIT
@@ -40,6 +40,12 @@ done
 %{_datadir}/icons/hicolor/*/apps/tvwatch.png
 
 %changelog
+* Sat Dec 05 2026 Marek Chromý <marek@localhost> - 3.4-1
+- Seznamy zemí: CZ + SK dohromady, CZ, SK a další; informační řádek, skrývání nefunkčních
+- Nastavení: záložka Správa zdrojů (přehled), filtr podle zdroje v pokročilých volbách
+- Vzdálené ovládání z mobilní aplikace v téže Wi-Fi (PIN, vyhledání v síti, přehrát na PC)
+- Windows: online instalátor (NSIS) i v GitHub Release
+
 * Fri Dec 04 2026 Marek Chromý <marek@localhost> - 3.3-1
 - Jednoduchý výběr zemí (tlačítko Země), zdroje vždy zapnuté
 - Záložka Seznamy: automatické seznamy podle zemí + vlastní seznamy

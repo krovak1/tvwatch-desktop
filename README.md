@@ -1,4 +1,4 @@
-# TV Watch 3.3
+# TV Watch 3.4
 
 IPTV přehrávač s programem (EPG), nahráváním a plánováním (PyQt6).
 
@@ -36,9 +36,9 @@ G program • I statistiky • W mini • T vždy nahoře • Ctrl+↑/↓ hlasi
 
 ## Windows instalátor (NSIS)
 `windows\build-windows.bat` sestaví EXE, přibalí ffmpeg a (je-li nainstalován NSIS, `winget install NSIS.NSIS`)
-vyrobí `installer\TVWatch-3.3-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
+vyrobí `installer\TVWatch-3.4-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
 komponenty (aplikace, ffmpeg, Start menu, plocha, spouštění při přihlášení), složka, odinstalace s dotazem na nastavení.
-Tichá instalace: `TVWatch-3.3-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
+Tichá instalace: `TVWatch-3.4-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
 
 ## Vzdálené ovládání z mobilu
 Nastavení → Vzdálené ovládání: PIN a adresa PC. Mobilní aplikace TV Watch (Android) PC najde v téže Wi-Fi, ovládá přehrávání a umí na PC poslat kanál. Porty: 47801/TCP (API), 47800/UDP (vyhledání). Spojení je nešifrované – jen domácí síť.

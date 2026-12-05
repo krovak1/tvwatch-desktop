@@ -9,3 +9,6 @@ ffmpeg-tmp/
 *.deb
 *.rpm
 *.exe
+
+windows/online/stage/
+windows/online/out/

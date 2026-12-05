@@ -1,7 +1,7 @@
 # Sestavi TVWatch.exe (PyInstaller), pribali ffmpeg a (pokud je Inno Setup) vyrobi instalator.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
-$V = "3.3"
+$V = "3.4"
 $py = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } else { "python" }
 & $py -m venv .venv-build
 $vpy = ".\.venv-build\Scripts\python.exe"

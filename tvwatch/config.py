@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "3.3"
+VERSION = "3.4"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")

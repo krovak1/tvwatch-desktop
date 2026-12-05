@@ -35,14 +35,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: NSIS
         run: choco install nsis -y --no-progress
-      - name: Sestavit TVWatch.exe + instalátor
+      - name: Sestavit portable verzi
         shell: powershell
         run: ./windows/build-windows.ps1
+      - name: Sestavit online instalátor (NSIS)
+        shell: powershell
+        run: ./windows/build-online.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
-            installer/*.exe
+            windows/online/out/*.exe
             TVWatch-*-portable.zip
 
   release:
