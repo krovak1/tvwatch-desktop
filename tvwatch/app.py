@@ -111,6 +111,10 @@ class Win(QMainWindow):
         self.tray = None
         self._ni_cache = {}
         self._logo_cache = {}
+        self._icon_cache = {}          # logo URL -> QIcon (zmenšená ikona se vytvoří jen jednou)
+        self._logo_pending = set()
+        self._logo_timer = QTimer(self); self._logo_timer.setSingleShot(True); self._logo_timer.timeout.connect(self.apply_logos)
+        self._search_timer = QTimer(self); self._search_timer.setSingleShot(True); self._search_timer.timeout.connect(self.refilter)
         self._last_move = time.time()
         self._last_pos = None
         self._prev_page = 0
@@ -265,7 +269,7 @@ class Win(QMainWindow):
         self._search_act = self.search.addAction(icon("search", "#8b93a7", 18), QLineEdit.ActionPosition.LeadingPosition)
         self.search.setPlaceholderText(T("Hledat kanál…  (Ctrl+F)"))
         self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self.refilter)
+        self.search.textChanged.connect(lambda *_: self._search_timer.start(180))   # až po dopsání, ne při každém písmenu
         s.addWidget(self.search)
 
         seg = QFrame(); seg.setObjectName("Segment")
@@ -1157,24 +1161,39 @@ class Win(QMainWindow):
         logo = ch.get("logo")
         if not logo:
             return
-        p = LogoWorker.path_for(logo)
-        if os.path.exists(p):
-            pm = QPixmap(p)
-            if not pm.isNull():
-                it.setIcon(QIcon(pm.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)))
-                return
+        ic = self._icon_cache.get(logo)
+        if ic is None:
+            p = LogoWorker.path_for(logo)
+            if os.path.exists(p):
+                pm = QPixmap(p)
+                if not pm.isNull():
+                    ic = QIcon(pm.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                    self._icon_cache[logo] = ic
+        if ic is not None:
+            it.setIcon(ic)
+            return
         self.logos.request(logo)
+
+    def apply_logos(self):
+        pend, self._logo_pending = self._logo_pending, set()
+        if not pend:
+            return
+        self.lst.setUpdatesEnabled(False)
+        for i in range(self.lst.count()):
+            it = self.lst.item(i)
+            lg = it.data(UR).get("logo")
+            if lg in pend:
+                it.setIcon(self._icon_cache[lg])
+        self.lst.setUpdatesEnabled(True)
 
     def on_logo(self, url, path):
         pm = QPixmap(path)
         if pm.isNull():
             return
         self._logo_cache[url] = pm
-        ic = QIcon(pm.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        for i in range(self.lst.count()):
-            it = self.lst.item(i)
-            if it.data(UR).get("logo") == url:
-                it.setIcon(ic)
+        self._icon_cache[url] = QIcon(pm.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self._logo_pending.add(url)
+        self._logo_timer.start(300)      # ikony do seznamu se doplní najednou, jedním průchodem
         if self.current and self.current.get("logo") == url:
             self.np_logo.setPixmap(pm.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         if self.stack.currentIndex() == 1:
@@ -1271,6 +1290,9 @@ class Win(QMainWindow):
             self.player.play()
 
     def on_state(self, st):
+        hw = getattr(self, "health_worker", None)
+        if hw is not None:       # při přehrávání se kontrola kanálů zpomalí, ať nebere procesor videu
+            hw.throttle = (st == QMediaPlayer.PlaybackState.PlayingState)
         self.set_btn_icon(self.btn_play, "pause" if st == QMediaPlayer.PlaybackState.PlayingState else "play", True)
         if st == QMediaPlayer.PlaybackState.PlayingState:
             self.retries = 0
@@ -1706,6 +1728,7 @@ class Win(QMainWindow):
         self.upd_label.show(); self.upd_bar.show(); self.upd_bar.setRange(0, len(urls)); self.upd_bar.setValue(0)
         self.upd_label.setText(T("Kontrola funkčnosti kanálů 0/%d") % len(urls))
         w = HealthWorker(urls, self.cfg["health_workers"], self.cfg["health_timeout"])
+        w.throttle = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
         w.progress.connect(self.on_health_progress)
         w.partial.connect(self.on_health_partial)
         w.done.connect(self.on_health)
@@ -2057,6 +2080,7 @@ def setup_logging():
 
 def main():
     setup_logging()
+    sys.setswitchinterval(0.002)     # častější předávání GIL: okno a video nečekají na vlákna na pozadí
     args = sys.argv[1:]
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)

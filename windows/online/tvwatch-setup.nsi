@@ -2,7 +2,7 @@
 ; Preklad: makensis tvwatch-setup.nsi   (ve slozce windows\online)
 Unicode true
 !define APP_NAME    "TV Watch"
-!define APP_VERSION "3.4"
+!define APP_VERSION "3.5"
 !define APP_KEY     "TVWatch"
 !define PY_VER      "3.12.8"
 !define PY_URL      "https://www.python.org/ftp/python/${PY_VER}/python-${PY_VER}-embed-amd64.zip"

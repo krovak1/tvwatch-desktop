@@ -7,7 +7,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -164,6 +164,7 @@ class HealthWorker(QThread):
         self.workers = max(2, min(128, int(workers)))
         self.timeout = max(2, min(30, int(timeout)))
         self._stop = False
+        self.throttle = False      # true = přehrává se video: jen 2 souběžné kontroly a pauzy mezi nimi
 
     @staticmethod
     def check(url, timeout=6):
@@ -192,25 +193,39 @@ class HealthWorker(QThread):
         res, batch, n = {}, {}, 0
         total = len(self.urls)
         ex = ThreadPoolExecutor(max_workers=self.workers)
-        futs = {ex.submit(self.check, u, self.timeout): u for u in self.urls}
+        todo = iter(self.urls)
+        pending = {}
         try:
-            for fut in as_completed(futs):
-                if self._stop:
+            while not self._stop:
+                limit = 2 if self.throttle else self.workers
+                while len(pending) < limit:
+                    u = next(todo, None)
+                    if u is None:
+                        break
+                    pending[ex.submit(self.check, u, self.timeout)] = u
+                if not pending:
                     break
-                try:
-                    r = fut.result()
-                except Exception:
-                    r = False
-                n += 1
-                if r is not None:
-                    res[futs[fut]] = r
-                    batch[futs[fut]] = r
-                if n % 40 == 0 or n == total:
-                    self.progress.emit(n, total)
-                    if batch:
-                        self.partial.emit(dict(batch)); batch.clear()
+                done, _ = wait(list(pending), timeout=0.5, return_when=FIRST_COMPLETED)
+                for fut in done:
+                    u = pending.pop(fut)
+                    try:
+                        r = fut.result()
+                    except Exception:
+                        r = False
+                    n += 1
+                    if r is not None:
+                        res[u] = r
+                        batch[u] = r
+                    if n % 40 == 0 or n == total:
+                        self.progress.emit(n, total)
+                        if batch:
+                            self.partial.emit(dict(batch)); batch.clear()
+                if self.throttle:
+                    time.sleep(0.2)
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
+        if batch:
+            self.partial.emit(dict(batch))
         save_health(res)
         self.done.emit(res)
 

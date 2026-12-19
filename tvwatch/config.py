@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "3.4"
+VERSION = "3.5"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")
@@ -64,7 +64,7 @@ DEFAULT_CFG = {
     "ffmpeg_path": "",
     "rec_opts": None, "rec_profiles": {}, "nav_page": 0,
     "sources_enabled": None, "sources_custom": [], "filter": {}, "lists": {}, "list_current": "",
-    "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 24, "health_timeout": 6,
+    "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 12, "health_timeout": 6,
     "epg_countries": "cz,sk",
     "countries": ["CZ", "SK"], "countries_browsed": [], "advanced_filters": False,
     "remote_enabled": True, "remote_pin": "", "remote_name": "",
