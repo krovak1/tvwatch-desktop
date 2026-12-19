@@ -41,7 +41,7 @@ class EpgGrid(QAbstractScrollArea):
         self.t1 = 0
         self.pxh = 260.0
         self.theme = THEMES["Tmavý"]
-        self.accent = QColor(ACCENTS["Modrá"])
+        self.accent = QColor(THEMES["Tmavý"]["accent"])
         self.logo_fn = lambda ch: None
         self.flag_fn = lambda ch, p: 0       # 0 nic, 1 naplánováno, 2 nahrává se
         self.match = ""                       # zvýraznění hledaného pořadu

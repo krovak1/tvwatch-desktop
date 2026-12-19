@@ -1,5 +1,5 @@
 Name:           tvwatch
-Version:        3.5
+Version:        4.0
 Release:        1%{?dist}
 Summary:        IPTV přehrávač s EPG, nahráváním a plánováním
 License:        MIT
@@ -40,6 +40,15 @@ done
 %{_datadir}/icons/hicolor/*/apps/tvwatch.png
 
 %changelog
+* Sat Dec 19 2026 Marek Chromý <marek@localhost> - 4.0-1
+- Verze 4.0: nový vzhled (Tmavý, Světlý, Mušle), světlé ovládání videa, lepší párování programu
+
+* Sat Dec 19 2026 Marek Chromý <marek@localhost> - 3.6.1-1
+- Lepší párování kanálů s programem (CT 1 = ČT1)
+
+* Sat Dec 19 2026 Marek Chromý <marek@localhost> - 3.6-1
+- Nový vzhled ve stylu Stahovače, Strážce a Čističe (boční navigace, motivy Tmavý / Světlý / Mušle)
+
 * Sat Dec 19 2026 Marek Chromý <marek@localhost> - 3.5-1
 - Výkon: ikony kanálů se zmenšují jen jednou (cache), hledání se filtruje až po dopsání,
   kontrola funkčnosti kanálů se při přehrávání videa zpomalí, méně souběžných kontrol

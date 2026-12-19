@@ -47,7 +47,7 @@ class EpgData:
         self._base = {}
         for cid in self.progs:
             self._base.setdefault(norm_name(cid.split(".")[0]), cid)
-        self._names_sorted = [(k, v) for k, v in self.names.items() if v in self.progs and len(k) >= 4]
+        self._names_sorted = [(k, v) for k, v in self.names.items() if v in self.progs and len(k) >= 3]
 
     def id_for(self, ch):
         key = (ch.get("tvg_id", ""), ch.get("name", ""))
@@ -70,10 +70,11 @@ class EpgData:
                 eid = self._base.get(norm_name(tid.split(".")[0]))
             if not eid and nn in self._base:
                 eid = self._base[nn]
-            if not eid and len(nn) >= 4:
-                # shoda na začátek názvu (např. "ct1" ↔ "ct1hd", "nova" ↔ "novatv")
+            if not eid and len(nn) >= 3:
+                # shoda na začátek názvu ("nova" ↔ "novatv"), ale ne "ct2" ↔ "ct24" ani "nova" ↔ "novacinema"
                 for k, v in self._names_sorted:
-                    if k.startswith(nn) or nn.startswith(k):
+                    a_, b_ = (k, nn) if len(k) < len(nn) else (nn, k)
+                    if k != nn and b_.startswith(a_) and len(b_) - len(a_) <= 3 and not b_[len(a_)].isdigit():
                         eid = v
                         break
         self._idc[key] = eid

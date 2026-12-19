@@ -22,7 +22,7 @@ EN = {
     "Při startu pustit poslední kanál": "Play last channel on start",
     "Automaticky se znovu připojit po chybě": "Auto-reconnect on error",
     "Velikost timeshift bufferu (min)": "Timeshift buffer size (min)", "Cesta k ffmpeg (prázdné = auto)": "Path to ffmpeg (empty = auto)",
-    "Tmavý": "Dark", "Světlý": "Light",
+    "Tmavý": "Dark", "Světlý": "Light", "Mušle": "Mussel", "Podle motivu": "By theme", "Tyrkysová": "Teal",
     "Jazyk se změní po restartu aplikace.": "Language changes after restarting the app.",
     "Kanál: %s": "Channel: %s", "– nejdřív vyberte kanál –": "– select a channel first –",
     "Začátek": "Start", "Délka": "Length", "Naplánováno:": "Scheduled:", "＋ Naplánovat": "＋ Schedule",

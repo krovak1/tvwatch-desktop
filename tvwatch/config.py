@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "3.5"
+VERSION = "4.0"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")
@@ -41,17 +41,31 @@ EPG_DEFAULTS = [
 ]
 SRC_CUSTOM = "⊕ "
 
-ACCENTS = {"Modrá": "#3b82f6", "Fialová": "#8b5cf6", "Zelená": "#10b981",
-           "Oranžová": "#f59e0b", "Růžová": "#ec4899", "Červená": "#ef4444"}
+# Motivy sdílí všechny aplikace (Stahovač, Strážce, Čistič): tmavý, světlý a perleťová „Mušle“.
+ACCENTS = {"Podle motivu": "", "Tyrkysová": "#14b8a6", "Modrá": "#3b82f6", "Fialová": "#8b5cf6",
+           "Zelená": "#10b981", "Oranžová": "#f59e0b", "Růžová": "#ec4899", "Červená": "#ef4444"}
 THEMES = {
-    "Tmavý": dict(bg="#090b11", panel="#0f121a", card="#151925", border="#212738",
-                  fg="#eceef4", dim="#8790a6", hover="#1a2030", seg="#0b0d14"),
-    "Světlý": dict(bg="#f4f5f9", panel="#ffffff", card="#f1f3f8", border="#dde1ea",
-                   fg="#1b2030", dim="#6a7385", hover="#e8ebf3", seg="#e9ecf3"),
+    "Tmavý": dict(bg="#0d1014", side="#11151a", panel="#161b21", card="#1c222a", border="#262d36",
+                  fg="#e8ebf0", dim="#8a94a3", hover="#232a33", seg="#12171c", sel="#123a3a",
+                  accent="#14b8a6", accent2="#0ea5e9", ok="#22c55e", warn="#f59e0b", danger="#ef4444", dark="1"),
+    "Světlý": dict(bg="#f3f5f8", side="#ffffff", panel="#ffffff", card="#f0f3f6", border="#dde3ea",
+                   fg="#141a22", dim="#5f6b7a", hover="#e8edf2", seg="#e9eef3", sel="#d5f0ec",
+                   accent="#0d9488", accent2="#0284c7", ok="#16a34a", warn="#d97706", danger="#dc2626", dark=""),
+    "Mušle": dict(bg="#f4f2f8", side="#ece9f4", panel="#ffffff", card="#f4f1f9", border="#ddd7e8",
+                  fg="#1c1e35", dim="#6a6782", hover="#e8e3f2", seg="#ebe7f4", sel="#e1ddf3",
+                  accent="#3d4a8f", accent2="#7b5aa6", ok="#17876a", warn="#c07812", danger="#c0334f",
+                  dark="", nacre="1"),
 }
+THEME_ORDER = ["Tmavý", "Světlý", "Mušle"]
+
+
+def accent_color(theme, accent):
+    """Barva zvýraznění: vlastní, nebo (výchozí) podle motivu jako v ostatních aplikacích."""
+    return ACCENTS.get(accent) or THEMES.get(theme, THEMES["Tmavý"])["accent"]
+
 
 DEFAULT_CFG = {
-    "lang": "cs", "theme": "Tmavý", "accent": "Modrá", "volume": 70, "muted": False,
+    "lang": "cs", "theme": "Tmavý", "accent": "Podle motivu", "ui_v": 4, "volume": 70, "muted": False,
     "source": "Česko", "last_channel": None, "autoplay_last": False,
     "auto_reconnect": True, "rec_mode": None, "rec_quality": "Střední",
     "rec_dir": DEFAULT_REC_DIR, "always_on_top": False,
@@ -91,6 +105,11 @@ class Config:
     def _migrate(self):
         """Starý formát (rec_mode + rec_quality, jeden zdroj) -> nový."""
         from . import recopts, sources
+        if self.d.get("ui_v", 0) < 4:               # nový vzhled: barva podle motivu (jako ostatní aplikace)
+            self.d["accent"] = "Podle motivu"
+            self.d["ui_v"] = 4
+        if self.d.get("theme") not in THEMES:
+            self.d["theme"] = "Tmavý"
         if self.d.get("sources_enabled") is None:
             old = self.d.get("source")
             en = {s["id"]: s.get("default", False) for s in sources.catalog()}

@@ -1,8 +1,8 @@
 from PyQt6.QtCore import Qt, QRectF, QSize, QPointF
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QFont, QPen, QBrush
-from PyQt6.QtWidgets import QStyledItemDelegate, QStyle
+from PyQt6.QtWidgets import QStyledItemDelegate, QStyle, QPushButton
 
-from .icons import svg_pixmap
+from .icons import svg_pixmap, icon
 
 UR = Qt.ItemDataRole.UserRole
 
@@ -113,3 +113,41 @@ class ChannelDelegate(QStyledItemDelegate):
                 fp = QPainterPath(); fp.addRoundedRect(QRectF(bar.left(), bar.top(), fw, 3), 1.5, 1.5)
                 p.fillPath(fp, acc)
         p.restore()
+
+
+class NavButton(QPushButton):
+    """Položka boční navigace s akcentovým proužkem (jako ve Strážci a Stahovači)."""
+
+    def __init__(self, text, icon_name, theme, accent, checkable=True):
+        super().__init__("  " + text)
+        self.icon_name = icon_name
+        self.theme = theme            # funkce -> slovník barev
+        self.accent = accent          # funkce -> barva zvýraznění
+        self.setCheckable(checkable)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setMinimumHeight(40)
+        self.setIconSize(QSize(20, 20))
+        self.toggled.connect(lambda _: self.restyle())
+        self.restyle()
+
+    def restyle(self):
+        t, acc = self.theme(), self.accent()
+        on = self.isChecked()
+        self.setIcon(icon(self.icon_name, acc if on else t["dim"], 20))
+        self.setStyleSheet(
+            "QPushButton{text-align:left;padding:0 0 0 14px;border:none;border-radius:10px;"
+            "background:%s;color:%s;font-weight:%s;font-size:13.5px;}"
+            "QPushButton:hover{background:%s;color:%s;}"
+            % (t["hover"] if on else "transparent", t["fg"] if on else t["dim"], "700" if on else "600",
+               t["hover"], t["fg"]))
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.isChecked():
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(self.accent()))
+            p.drawRoundedRect(QRectF(0, 10, 4, self.height() - 20), 2, 2)
+            p.end()

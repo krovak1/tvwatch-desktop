@@ -202,7 +202,10 @@ class HealthWorker(QThread):
                     u = next(todo, None)
                     if u is None:
                         break
-                    pending[ex.submit(self.check, u, self.timeout)] = u
+                    try:
+                        pending[ex.submit(self.check, u, self.timeout)] = u
+                    except RuntimeError:      # program se ukončuje
+                        return
                 if not pending:
                     break
                 done, _ = wait(list(pending), timeout=0.5, return_when=FIRST_COMPLETED)

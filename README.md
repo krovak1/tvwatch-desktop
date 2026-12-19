@@ -1,6 +1,11 @@
-# TV Watch 3.5
+# TV Watch 4.0
 
 IPTV přehrávač s programem (EPG), nahráváním a plánováním (PyQt6).
+
+## Novinky ve 4.0
+- **Nový vzhled** stejný jako Stahovač, Strážce a Čistič: levá navigace s akcentovým proužkem, karty se zaoblenými rohy,
+  přechodová tlačítka a tři motivy – **Tmavý, Světlý, Mušle** (přepínač dole v navigaci nebo Nastavení → Vzhled).
+  Barva zvýraznění je ve výchozím stavu podle motivu, v Nastavení jde změnit.
 
 ## Novinky ve 3.0
 - Nové rozhraní: stránky **Přehrávač / Program / Nahrávky**, vektorové ikony, karty kanálů s průběhem pořadu.
@@ -36,9 +41,9 @@ G program • I statistiky • W mini • T vždy nahoře • Ctrl+↑/↓ hlasi
 
 ## Windows instalátor (NSIS)
 `windows\build-windows.bat` sestaví EXE, přibalí ffmpeg a (je-li nainstalován NSIS, `winget install NSIS.NSIS`)
-vyrobí `installer\TVWatch-3.5-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
+vyrobí `installer\TVWatch-4.0-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
 komponenty (aplikace, ffmpeg, Start menu, plocha, spouštění při přihlášení), složka, odinstalace s dotazem na nastavení.
-Tichá instalace: `TVWatch-3.5-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
+Tichá instalace: `TVWatch-4.0-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
 
 ## Vzdálené ovládání z mobilu
 Nastavení → Vzdálené ovládání: PIN a adresa PC. Mobilní aplikace TV Watch (Android) PC najde v téže Wi-Fi, ovládá přehrávání a umí na PC poslat kanál. Porty: 47801/TCP (API), 47800/UDP (vyhledání). Spojení je nešifrované – jen domácí síť.

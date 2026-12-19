@@ -27,11 +27,11 @@ from .config import (APP_ID, APP_NAME, VERSION, IS_WIN, Config, set_autostart, B
 from .i18n import T, set_lang
 from .style import build_style
 from .icons import icon
-from .widgets import ChannelDelegate
+from .widgets import ChannelDelegate, NavButton
 from .hub import SourceHub
 from .sourcesui import SourcesDialog, FilterDialog, CountryDialog, sort_options
 from . import sources as S
-from .config import THEMES, ACCENTS
+from .config import THEMES, ACCENTS, THEME_ORDER, accent_color
 from .m3u import merge_duplicates
 from .epg import EpgData
 from . import media
@@ -80,8 +80,8 @@ class Win(QMainWindow):
         set_lang(self.cfg["lang"])
         self.setWindowTitle("%s %s" % (APP_NAME, VERSION))
         self.setWindowIcon(app_icon())
-        self.resize(1480, 900)
-        self.setMinimumSize(1100, 680)
+        self.resize(1560, 920)
+        self.setMinimumSize(1240, 700)
 
         self.raw_channels, self.channels = [], []
         self.header_epg = []
@@ -201,10 +201,42 @@ class Win(QMainWindow):
         self.set_btn_icon(b, name, white)
         return b
 
+    def overlay_light(self):
+        """Ovládání videa je světlé u světlých motivů (mimo celou obrazovku)."""
+        return not self.cur_theme().get("dark") and not getattr(self, "_fs_on", False)
+
+    def style_overlay(self):
+        t = self.cur_theme()
+        if self.overlay_light():
+            css = ("QFrame#OverlayBar { background: rgba(255,255,255,238); border: 1px solid %(border)s; border-radius: 24px; }"
+                   "QFrame#OverlayBar QLabel { color: %(fg)s; }"
+                   "QFrame#OverlayBar QLabel#LiveTag { color: #dc2626; }"
+                   "QFrame#OverlayBar QPushButton#Icon:hover { background: %(hover)s; }"
+                   "QFrame#OverlayBar QPushButton#RecBtn { background: %(card)s; color: %(fg)s; border: 1px solid %(border)s; }"
+                   "QFrame#OverlayBar QPushButton#RecBtn:hover { border-color: #ef4444; }"
+                   "QFrame#OverlayBar QSlider::groove:horizontal { background: %(border)s; }"
+                   "QFrame#OverlayBar QSlider::handle:horizontal { background: " + self.cur_accent() + "; }") % t
+        else:
+            css = ""
+        self.controls_wrap.setStyleSheet(css)
+        self.video.setStyleSheet("background: #000;" if getattr(self, "_fs_on", False) else "")
+
+    def cur_theme(self):
+        return THEMES.get(self.cfg["theme"], THEMES["Tmavý"])
+
+    def cur_accent(self):
+        return accent_color(self.cfg["theme"], self.cfg["accent"])
+
+    def cycle_theme(self):
+        i = THEME_ORDER.index(self.cfg["theme"]) if self.cfg["theme"] in THEME_ORDER else 0
+        self.cfg["theme"] = THEME_ORDER[(i + 1) % len(THEME_ORDER)]
+        self.cfg.save()
+        self.apply_theme()
+
     def set_btn_icon(self, b, name, white=False, color=None):
         b.setProperty("_ic", (name, white, color))
-        t = THEMES.get(self.cfg["theme"], THEMES["Tmavý"])
-        col = color or ("#ffffff" if white else t["fg"])
+        t = self.cur_theme()
+        col = color or (("#ffffff" if not self.overlay_light() else t["fg"]) if white else t["fg"])
         b.setIcon(icon(name, col, b.iconSize().width() or 20))
 
     def refresh_icons(self):
@@ -212,12 +244,18 @@ class Win(QMainWindow):
             v = b.property("_ic")
             if v:
                 self.set_btn_icon(b, *v)
-        t = THEMES.get(self.cfg["theme"], THEMES["Tmavý"])
+        t = self.cur_theme()
         if getattr(self, "_search_act", None):
             self._search_act.setIcon(icon("search", t["dim"], 18))
-        self.delegate.set_theme(t, ACCENTS.get(self.cfg["accent"], "#3b82f6"))
+        self.delegate.set_theme(t, self.cur_accent())
         self.lst.viewport().update()
-        self.page_epg.apply_theme(t, ACCENTS.get(self.cfg["accent"], "#3b82f6"))
+        self.page_epg.apply_theme(t, self.cur_accent())
+        for b in getattr(self, "nav_btns", []) + getattr(self, "tool_btns", []):
+            b.restyle()
+        self.style_overlay()
+        if hasattr(self, "btn_theme"):
+            self.btn_theme.setIcon(icon({"Tmavý": "sun", "Světlý": "palette", "Mušle": "moon"}.get(self.cfg["theme"], "sun"), t["dim"], 18))
+            self.btn_more_side.setIcon(icon("menu", t["dim"], 20))
 
     def row_info(self, ch):
         url = ch["url"]
@@ -239,25 +277,65 @@ class Win(QMainWindow):
     def clean(txt):
         return txt.lstrip("★🕘🔴⏹ ").strip()
 
+    def _framed(self, w, m):
+        """Vloží widget do obalu s okraji (karta „plave“ na pozadí jako ve Strážci)."""
+        box = QWidget(); box.setObjectName("FrameBox")
+        l = QVBoxLayout(box); l.setContentsMargins(*m); l.setSpacing(0)
+        l.addWidget(w)
+        box.setFixedWidth(w.maximumWidth() + m[0] + m[2])
+        return box
+
     def build_ui(self):
         root = QWidget(); root.setObjectName("Root")
         self.setCentralWidget(root)
         h = QHBoxLayout(root); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
 
-        # ---------------- postranní panel s kanály
-        self.sidebar = QFrame(); self.sidebar.setObjectName("Sidebar"); self.sidebar.setFixedWidth(372)
-        s = QVBoxLayout(self.sidebar); s.setContentsMargins(14, 16, 10, 10); s.setSpacing(12)
-        head = QHBoxLayout()
-        logo = QLabel(); logo.setPixmap(app_icon().pixmap(30, 30))
+        # ---------------- levá navigace (jako Strážce / Stahovač)
+        self.nav = QFrame(); self.nav.setObjectName("Sidebar"); self.nav.setFixedWidth(218)
+        nv = QVBoxLayout(self.nav); nv.setContentsMargins(14, 20, 14, 14); nv.setSpacing(2)
+        brand_row = QHBoxLayout(); brand_row.setSpacing(10)
+        logo = QLabel(); logo.setPixmap(app_icon().pixmap(40, 40))
+        bt = QVBoxLayout(); bt.setSpacing(0)
         brand = QLabel(APP_NAME); brand.setObjectName("Brand")
-        ver = QLabel("v" + VERSION); ver.setObjectName("Chip")
-        head.addWidget(logo); head.addWidget(brand); head.addWidget(ver); head.addStretch()
-        head.addWidget(self.mkicon("settings", self.open_settings, T("Nastavení")))
-        s.addLayout(head)
+        bsub = QLabel(T("televize na počítači")); bsub.setObjectName("BrandSub")
+        bt.addWidget(brand); bt.addWidget(bsub)
+        brand_row.addWidget(logo); brand_row.addLayout(bt, 1)
+        nv.addLayout(brand_row); nv.addSpacing(18)
+        self.nav_group = QButtonGroup(self); self.nav_btns = []
+        for i, (txt, ic) in enumerate(((T("Přehrávač"), "tv"), (T("Program"), "guide"), (T("Nahrávky"), "film"))):
+            b = NavButton(txt, ic, self.cur_theme, self.cur_accent)
+            b.clicked.connect(lambda _, k=i: self.set_page(k))
+            self.nav_group.addButton(b); self.nav_btns.append(b); nv.addWidget(b)
+        self.nav_btns[0].setChecked(True)
+        nv.addSpacing(14)
+        sec = QLabel(T("NÁSTROJE")); sec.setObjectName("Section"); sec.setContentsMargins(16, 0, 0, 4)
+        nv.addWidget(sec)
+        self.tool_btns = []
+        for txt, ic, fn in ((T("Zdroje a země"), "globe", self.open_sources), (T("Plánované nahrávání"), "clock", self.open_schedule),
+                            (T("Nastavení"), "settings", self.open_settings)):
+            b = NavButton(txt, ic, self.cur_theme, self.cur_accent, checkable=False)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            self.tool_btns.append(b); nv.addWidget(b)
+        nv.addStretch()
+        self.rec_label = QLabel(""); self.rec_label.setObjectName("Rec"); self.rec_label.hide()
+        self.rec_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        nv.addWidget(self.rec_label); nv.addSpacing(8)
+        bot = QHBoxLayout(); bot.setSpacing(2)
+        self.btn_theme = self.mkicon("sun", self.cycle_theme, T("Přepnout motiv (Tmavý / Světlý / Mušle)"), "Icon", size=18)
+        self.btn_more_side = self.mkicon("menu", None, T("Další možnosti"), "Icon", size=20)
+        self.btn_more_side.setMenu(self.build_more_menu())
+        ver = QLabel("v" + VERSION); ver.setObjectName("BrandSub")
+        bot.addWidget(self.btn_theme); bot.addWidget(self.btn_more_side); bot.addStretch(); bot.addWidget(ver)
+        nv.addLayout(bot)
+        h.addWidget(self.nav)
 
+        # ---------------- panel s kanály (karta)
+        self.sidebar = QFrame(); self.sidebar.setObjectName("ChanPanel"); self.sidebar.setFixedWidth(352)
+        s = QVBoxLayout(self.sidebar); s.setContentsMargins(12, 12, 8, 10); s.setSpacing(10)
         row = QHBoxLayout(); row.setSpacing(8)
         self.btn_sources = self.mkbtn("", self.open_countries, T("Vyberte země, jejichž kanály chcete vidět"))
         self.btn_sources.setIconSize(QSize(17, 17)); self.set_btn_icon(self.btn_sources, "layers")
+        self.btn_sources.setStyleSheet("QPushButton { padding: 8px 8px; text-align: left; }")
         self.btn_update = self.mkicon("refresh", self.update_sources, T("Aktualizovat zdroje a zkontrolovat funkčnost kanálů"), "IconBox")
         self.btn_filter = self.mkbtn("", self.open_filters, T("Podrobné filtry"))
         self.btn_filter.setIconSize(QSize(17, 17)); self.set_btn_icon(self.btn_filter, "filter")
@@ -318,27 +396,11 @@ class Win(QMainWindow):
         s.addWidget(self.upd_label); s.addWidget(self.upd_bar)
         self.count = QLabel(""); self.count.setObjectName("Hint")
         s.addWidget(self.count)
-        h.addWidget(self.sidebar)
+        self.sidebar_box = self._framed(self.sidebar, (14, 14, 0, 14)); h.addWidget(self.sidebar_box)
 
         # ---------------- hlavní oblast
         self.main = QWidget()
-        self.mainv = QVBoxLayout(self.main); self.mainv.setContentsMargins(20, 16, 20, 16); self.mainv.setSpacing(12)
-
-        self.nav = QWidget()
-        nl = QHBoxLayout(self.nav); nl.setContentsMargins(0, 0, 0, 0)
-        nseg = QFrame(); nseg.setObjectName("Segment")
-        ns = QHBoxLayout(nseg); ns.setContentsMargins(3, 3, 3, 3); ns.setSpacing(2)
-        self.nav_group = QButtonGroup(self); self.nav_btns = []
-        for i, (txt, ic) in enumerate(((T("Přehrávač"), "tv"), (T("Program"), "guide"), (T("Nahrávky"), "layers"))):
-            b = self.mkbtn("  " + txt, None, "", "NavTab", True)
-            b.setIconSize(QSize(17, 17)); self.set_btn_icon(b, ic, color=None)
-            b.clicked.connect(lambda _, k=i: self.set_page(k))
-            self.nav_group.addButton(b); self.nav_btns.append(b); ns.addWidget(b)
-        self.nav_btns[0].setChecked(True)
-        nl.addWidget(nseg); nl.addStretch()
-        self.rec_label = QLabel(""); self.rec_label.setObjectName("Rec"); self.rec_label.hide()
-        nl.addWidget(self.rec_label)
-        self.mainv.addWidget(self.nav)
+        self.mainv = QVBoxLayout(self.main); self.mainv.setContentsMargins(18, 16, 20, 16); self.mainv.setSpacing(12)
 
         self.stack = QStackedWidget()
         self.mainv.addWidget(self.stack, 1)
@@ -1896,10 +1958,11 @@ class Win(QMainWindow):
 
     # ------------------------------------------------------------ fullscreen / mini
     def set_fullscreen(self, on):
+        self._fs_on = on
         if on:
             self._prev_page = self.stack.currentIndex()
             self.stack.setCurrentIndex(0)
-        for w in (self.sidebar, self.nav, self.topbar, self.status, self.stats_label):
+        for w in (self.sidebar_box, self.nav, self.topbar, self.status, self.stats_label):
             w.setVisible(not on and (w is not self.stats_label or self.act_stats.isChecked()))
         if on:
             self.mainv.setContentsMargins(0, 0, 0, 0)
@@ -1916,11 +1979,12 @@ class Win(QMainWindow):
             self.stage_grid.removeWidget(self.controls_wrap)
             self.pv.addWidget(self.controls_wrap)
             self.cwl.setContentsMargins(0, 0, 0, 0)
-            self.mainv.setContentsMargins(20, 16, 20, 16); self.mainv.setSpacing(12)
+            self.mainv.setContentsMargins(18, 16, 20, 16); self.mainv.setSpacing(12)
             self.video.unsetCursor()
             self.showNormal()
             self.set_page(self._prev_page)
         self.set_btn_icon(self.btn_fs, "exit-fullscreen" if on else "fullscreen", True)
+        self.refresh_icons(); self.style_overlay()
         self._last_move = time.time()
         self.show_overlay(True)
 
@@ -1937,7 +2001,7 @@ class Win(QMainWindow):
             self._mini_page = self.stack.currentIndex()
             self.stack.setCurrentIndex(0)
             self.mini = True
-            for w in (self.sidebar, self.nav, self.topbar, self.status, self.stats_label):
+            for w in (self.sidebar_box, self.nav, self.topbar, self.status, self.stats_label):
                 w.hide()
             self.mainv.setContentsMargins(0, 0, 0, 0); self.mainv.setSpacing(0)
             self.controls_wrap.hide()
@@ -1950,11 +2014,11 @@ class Win(QMainWindow):
             if not self.cfg["always_on_top"]:
                 flags &= ~Qt.WindowType.WindowStaysOnTopHint
             self.setWindowFlags(flags)
-            for w in (self.sidebar, self.nav, self.topbar, self.status):
+            for w in (self.sidebar_box, self.nav, self.topbar, self.status):
                 w.show()
             self.stats_label.setVisible(self.act_stats.isChecked())
-            self.mainv.setContentsMargins(20, 16, 20, 16); self.mainv.setSpacing(12)
-            self.setMinimumSize(1100, 680)
+            self.mainv.setContentsMargins(18, 16, 20, 16); self.mainv.setSpacing(12)
+            self.setMinimumSize(1240, 700)
             self.show()
             if self._normal_geo:
                 self.restoreGeometry(self._normal_geo)
@@ -1976,6 +2040,8 @@ class Win(QMainWindow):
 
     def set_page(self, i):
         self.stack.setCurrentIndex(i)
+        if not (self.isFullScreen() or self.mini):
+            self.sidebar_box.setVisible(i == 0)       # seznam kanálů jen u přehrávače, Program a Nahrávky mají celou šířku
         for k, b in enumerate(self.nav_btns):
             b.setChecked(k == i)
         if i == 2:
