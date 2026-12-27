@@ -1,5 +1,6 @@
 import sys
 import os
+import faulthandler
 import re
 import json
 import math
@@ -100,7 +101,13 @@ class Win(QMainWindow):
         self.current = None
         self.urls, self.url_idx = [], 0
         self.tab = "all"
-        self.retries = 0
+        self.retries = 0              # pokusy o obnovení od posledního úspěšného přehrávání
+        self.want_play = False        # uživatel chce, aby kanál hrál (ne pauza / zastaveno)
+        self._recovering = False
+        self._frames = 0; self._frames_seen = 0
+        self._last_frame = time.time(); self._good_since = 0.0; self._last_pos_ms = -1
+        self._closing_jobs = []       # nahrávání a timeshift, které se ještě ukládají
+        self._epg_again = False
         self.recs = []
         self._disk_warned = False
         self._tick_n = 0
@@ -136,6 +143,8 @@ class Win(QMainWindow):
         self.player.positionChanged.connect(self.on_position)
         self.player.durationChanged.connect(self.on_duration)
 
+        self._recover_timer = QTimer(self); self._recover_timer.setSingleShot(True); self._recover_timer.timeout.connect(self._do_recover)
+        self._watch = QTimer(self); self._watch.timeout.connect(self.watch_stream); self._watch.start(1000)
         self.logos = LogoWorker()
         self.logos.ready.connect(self.on_logo)
         self.logos.start()
@@ -434,6 +443,7 @@ class Win(QMainWindow):
         self.video.setMouseTracking(True)
         self.video.installEventFilter(self)
         self.player.setVideoOutput(self.video)
+        self.video.videoSink().videoFrameChanged.connect(self.on_frame)
         self.stage_grid.addWidget(self.video, 0, 0)
         self.fs_title = QLabel(""); self.fs_title.setObjectName("FsTitle"); self.fs_title.hide()
         self.stage_grid.addWidget(self.fs_title, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
@@ -943,44 +953,36 @@ class Win(QMainWindow):
         return cc
 
     def epg_groups(self):
-        """Seznam skupin URL (v rámci skupiny se zkouší záložní zdroje). Hlavičkové EPG se omezí na požadované země."""
+        """[(země, [adresy])] – Česko a Slovensko první, cizí programy jen pro země, které jsou v seznamu kanálů."""
         groups, seen = [], set()
-        want = self.wanted_cc()
-
-        def fmt(u, c):
-            return u % (c.upper() if "epgshare" in u else c)
-        for cc in sorted(want):
-            variants = [cc] + (["gb"] if cc == "uk" else [])
-            urls = [fmt(u, v) for v in variants for u in EPG_DEFAULTS]
-            urls = [u for u in urls if u not in seen]
-            if urls:
-                groups.append(urls); seen.update(urls)
+        want = {S.norm_cc(c) for c in self.wanted_cc()} | {"CZ", "SK"}
+        for cc in sorted(want, key=lambda c: ({"CZ": 0, "SK": 1}.get(c, 2), c)):
+            urls = [u % (cc if "epgshare" in u else cc.lower()) for u in EPG_DEFAULTS]
+            if cc == "UK":
+                urls.append(EPG_DEFAULTS[1] % "gb")
+            groups.append((cc, urls)); seen.update(urls)
         other = 0
         for u in self.header_epg:
-            if "epg_ripper_" in u:
-                m = re.search(r"epg_ripper_([A-Za-z]{2})\d?\.xml", u)
-                if not m or m.group(1).lower() not in want:
-                    continue
-            else:
-                other += 1
-                if other > 8:
-                    continue
-            if u not in seen:
-                groups.append([u]); seen.add(u)
+            if "epgshare01" in u or "epg_ripper_" in u:
+                continue               # soubory zemí už máme; ALL_SOURCES a spol. jsou obří a cizojazyčné
+            other += 1
+            if u not in seen and other <= 8:
+                groups.append(("", [u])); seen.add(u)
         for u in self.cfg["epg_custom"].split(","):
             if u.strip() and u.strip() not in seen:
-                groups.append([u.strip()]); seen.add(u.strip())
+                groups.append(("", [u.strip()])); seen.add(u.strip())
         return groups
 
     def refresh_epg(self, force=False):
-        if not self.cfg["epg_enabled"]:
+        if not self.cfg["epg_enabled"] or self._quitting:
             return
         if self.epg_worker and self.epg_worker.isRunning():
+            self._epg_again = True     # mezitím přibyly kanály – po dokončení se načte ještě jednou
             return
-        groups = self.epg_groups()
-        if not groups:
-            return
-        self.epg_worker = EpgWorker(groups, force=force)
+        self._epg_again = False
+        scope = S.selected_countries(self.cfg) | S.browsed_countries(self.cfg)
+        chans = [c for c in self.channels if self.in_scope(c, scope)]
+        self.epg_worker = EpgWorker(self.epg_groups(), chans, force=force)
         self.epg_worker.done.connect(self.on_epg)
         self.epg_worker.start()
         self.set_status("EPG…")
@@ -992,11 +994,11 @@ class Win(QMainWindow):
             self.apply_series_rules()
             self.refresh_item_texts()
             self.update_epg_now()
-            n = sum(1 for c in self.channels if self.epg.id_for(c))
-            msg = "%s • %d/%d %s" % (msg, n, len(self.channels), T("kanálů spárováno"))
             if self.stack.currentIndex() == 1:
                 self.page_epg.reload()
         self.set_status(msg)
+        if self._epg_again:
+            QTimer.singleShot(1500, self.refresh_epg)
 
     def now_next(self, ch):
         if not self.cfg["epg_enabled"] or not self.epg.count():
@@ -1072,7 +1074,7 @@ class Win(QMainWindow):
         return T("Nahrávka naplánována: %s") % p[2]
 
     def add_series_rule(self, ch, p):
-        rule = {"title": p[2], "url": ch["url"], "name": ch["name"], "tvg_id": ch.get("tvg_id", "")}
+        rule = {"title": p[2], "url": ch["url"], "name": ch["name"], "tvg_id": ch.get("tvg_id", ""), "country": ch.get("country", "")}
         if rule not in self.cfg["series_rules"]:
             self.cfg["series_rules"].append(rule)
         self.add_epg_schedule(ch, p)
@@ -1087,7 +1089,7 @@ class Win(QMainWindow):
         pb = self.cfg["epg_pad_before"] * 60
         changed = False
         for rl in self.cfg["series_rules"]:
-            pseudo = {"name": rl["name"], "tvg_id": rl.get("tvg_id", "")}
+            pseudo = {"name": rl["name"], "tvg_id": rl.get("tvg_id", ""), "country": rl.get("country", "")}
             for p in self.epg.upcoming(pseudo, now, 600):
                 if p[2].casefold() == rl["title"].casefold() and p[0] - pb > now:
                     if not any(s.get("epg_start") == p[0] and s["url"] == rl["url"] for s in self.cfg["schedules"]):
@@ -1224,17 +1226,10 @@ class Win(QMainWindow):
         if not logo:
             return
         ic = self._icon_cache.get(logo)
-        if ic is None:
-            p = LogoWorker.path_for(logo)
-            if os.path.exists(p):
-                pm = QPixmap(p)
-                if not pm.isNull():
-                    ic = QIcon(pm.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-                    self._icon_cache[logo] = ic
         if ic is not None:
             it.setIcon(ic)
-            return
-        self.logos.request(logo)
+        else:
+            self.logos.request(logo)       # načte i zmenší se mimo okno
 
     def apply_logos(self):
         pend, self._logo_pending = self._logo_pending, set()
@@ -1248,14 +1243,15 @@ class Win(QMainWindow):
                 it.setIcon(self._icon_cache[lg])
         self.lst.setUpdatesEnabled(True)
 
-    def on_logo(self, url, path):
-        pm = QPixmap(path)
+    def on_logo(self, url, img):
+        pm = QPixmap.fromImage(img)
         if pm.isNull():
             return
         self._logo_cache[url] = pm
         self._icon_cache[url] = QIcon(pm.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         self._logo_pending.add(url)
-        self._logo_timer.start(300)      # ikony do seznamu se doplní najednou, jedním průchodem
+        if not self._logo_timer.isActive():
+            self._logo_timer.start(300)  # ikony do seznamu se doplní najednou, jedním průchodem
         if self.current and self.current.get("logo") == url:
             self.np_logo.setPixmap(pm.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         if self.stack.currentIndex() == 1:
@@ -1267,15 +1263,7 @@ class Win(QMainWindow):
             return None
         pm = self._logo_cache.get(url)
         if pm is None:
-            p = LogoWorker.path_for(url)
-            if os.path.exists(p):
-                pm = QPixmap(p)
-                if pm.isNull():
-                    pm = None
-                else:
-                    self._logo_cache[url] = pm
-            else:
-                self.logos.request(url)
+            self.logos.request(url)
         return pm
 
     def prog_flag(self, ch, p):
@@ -1319,21 +1307,17 @@ class Win(QMainWindow):
         self.urls = [ch["url"]] + list(ch.get("alts", []))
         self.url_idx = 0
         self.retries = 0
-        self.player.setSource(QUrl(self.urls[0]))
-        self.player.play()
+        self._good_since = 0.0
+        self.open_url(self.urls[0])
         self.np_title.setText(ch["name"])
         self.np_sub.setText(self.grp(ch))
         self.np_logo.clear()
         if ch.get("logo"):
-            p = LogoWorker.path_for(ch["logo"])
-            if os.path.exists(p):
-                pm = QPixmap(p)
-                if not pm.isNull():
-                    self.np_logo.setPixmap(pm.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-            else:
-                self.logos.request(ch["logo"])
+            pm = self.logo_pixmap(ch)
+            if pm is not None:
+                self.np_logo.setPixmap(pm.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         rec = [c for c in self.cfg["recent"] if c["url"] != ch["url"]]
-        keep = {k: ch.get(k) for k in ("name", "url", "group", "logo", "tvg_id", "alts")}
+        keep = {k: ch.get(k) for k in ("name", "url", "group", "logo", "tvg_id", "alts", "country")}
         self.cfg["recent"] = [keep] + rec[:29]
         self.cfg["last_channel"] = keep
         self.cfg.save()
@@ -1345,19 +1329,71 @@ class Win(QMainWindow):
         if self.tab == "recent":
             self.refilter()
 
-    def toggle_play(self):
-        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
-            self.player.pause()
-        elif self.current:
+    def open_url(self, url):
+        """Otevře adresu vždy načisto. Qt opakované nastavení stejné adresy ignoruje, proto se zdroj nejdřív zruší."""
+        self._recover_timer.stop()
+        self._recovering = False
+        self.want_play = True
+        self._last_frame = time.time(); self._last_pos_ms = -1; self._frames_seen = self._frames
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.player.setSource(url if isinstance(url, QUrl) else QUrl(url))
+        self.player.play()
+
+    def resume(self):
+        if not self.current:
+            return
+        self.want_play = True
+        self._last_frame = time.time()
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PausedState:
             self.player.play()
+        elif self.ts_active:
+            self.player.play()
+        else:
+            self.retries = 0
+            self.open_url(self.urls[self.url_idx])
+
+    def pause(self):
+        self.want_play = False
+        self._recover_timer.stop(); self._recovering = False
+        self.player.pause()
+
+    def stop_play(self):
+        self.want_play = False
+        self._recover_timer.stop(); self._recovering = False
+        self.player.stop()
+
+    def toggle_play(self):
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState or self._recovering:
+            self.pause()
+        else:
+            self.resume()
 
     def on_state(self, st):
         hw = getattr(self, "health_worker", None)
         if hw is not None:       # při přehrávání se kontrola kanálů zpomalí, ať nebere procesor videu
             hw.throttle = (st == QMediaPlayer.PlaybackState.PlayingState)
         self.set_btn_icon(self.btn_play, "pause" if st == QMediaPlayer.PlaybackState.PlayingState else "play", True)
-        if st == QMediaPlayer.PlaybackState.PlayingState:
-            self.retries = 0
+
+    def on_frame(self, *_):
+        self._frames += 1
+
+    def watch_stream(self):
+        """Hlídač: když má kanál hrát, ale obraz ani zvuk se nehýbe, spojení se obnoví."""
+        now = time.time()
+        if not self.current or not self.want_play or self._recovering or self.ts_active:
+            self._last_frame = now
+            return
+        pos = self.player.position()
+        moved = self._frames != self._frames_seen if self.player.hasVideo() else (pos > 0 and pos != self._last_pos_ms)
+        if moved:
+            self._frames_seen, self._last_pos_ms = self._frames, pos
+            self._last_frame = now
+            self._good_since = self._good_since or now
+            if now - self._good_since > 20:
+                self.retries = 0           # hraje stabilně, počítadlo pokusů od nuly
+        elif now - self._last_frame > (10 if self._good_since else 20):
+            self.recover(T("obraz se zastavil"))
 
     def on_media_status(self, st):
         M = QMediaPlayer.MediaStatus
@@ -1365,31 +1401,46 @@ class Win(QMainWindow):
             return
         if st in (M.LoadingMedia, M.StalledMedia, M.BufferingMedia):
             self.set_status(T("⏳ Načítám / buffer: %s") % self.current["name"])
+        elif st == M.EndOfMedia and self.want_play and not self.ts_active:
+            d = self.player.duration()
+            if d > 0 and self.player.isSeekable():
+                self.want_play = False                  # skončilo běžné video, ne živé vysílání
+            else:
+                self.recover(T("vysílání se přerušilo"))
         elif st in (M.BufferedMedia, M.LoadedMedia):
             self.set_status(T("▶ Přehrávám: %s") % self.current["name"])
 
     def on_player_error(self, error, message):
-        if not self.current or self.ts_active:
-            return
-        if self.cfg["auto_reconnect"] and self.retries < 3:
-            self.retries += 1
-            self.set_status("⚠️ %s – %d/3…" % (message or "stream", self.retries))
-            ch = self.current
-            QTimer.singleShot(3000, lambda: self.reconnect(ch))
-        elif self.url_idx + 1 < len(self.urls):
-            self.url_idx += 1
-            self.retries = 0
-            self.set_status("⚠️ → záložní zdroj %d/%d" % (self.url_idx + 1, len(self.urls)))
-            self.player.setSource(QUrl(self.urls[self.url_idx]))
-            self.player.play()
-        else:
-            self.health[self.urls[0]] = False
-            self.set_status("⚠️ %s" % (message or "Error"))
+        if self.current and self.want_play and not self.ts_active:
+            self.recover(message or T("chyba streamu"))
 
-    def reconnect(self, ch):
-        if self.current and self.current["url"] == ch["url"] and not self.ts_active:
-            self.player.setSource(QUrl(self.urls[self.url_idx]))
-            self.player.play()
+    def recover(self, why):
+        """Naplánuje obnovení: stejná adresa, potom záložní, s prodlužující se pauzou. Jeden výpadek = jeden pokus,
+        i když přehrávač ohlásí víc chyb najednou."""
+        if self._recovering:
+            return
+        played = bool(self._good_since)
+        self._good_since = 0.0
+        auto = self.cfg["auto_reconnect"]
+        n = len(self.urls)
+        limit = (3 * n if auto else n - 1)
+        if self.retries >= limit:
+            self.want_play = False
+            self.health[self.urls[0]] = False
+            self.player.stop()
+            self.set_status("⚠️ %s – %s" % (self.current["name"], T("kanál teď nejde přehrát (%s)") % why))
+            return
+        self.retries += 1
+        if not (auto and played and self.retries == 1):      # hrál a vypadl: nejdřív zkusit stejnou adresu
+            self.url_idx = (self.url_idx + 1) % n
+        self._recovering = True
+        self.set_status("⚠️ %s – %s %d/%d…" % (why, T("obnovuji spojení"), self.retries, limit))
+        self._recover_timer.start(min(8000, 500 * 2 ** (self.retries - 1)))
+
+    def _do_recover(self):
+        self._recovering = False
+        if self.current and self.want_play and not self.ts_active:
+            self.open_url(self.urls[self.url_idx])
 
     def set_volume(self, v):
         self.audio.setVolume(v / 100)
@@ -1486,38 +1537,59 @@ class Win(QMainWindow):
             self.act_ts.setChecked(False)
             self.set_status("Timeshift: potřebuje ffmpeg a vybraný kanál.")
             return
-        shutil.rmtree(TS_DIR, ignore_errors=True)
-        os.makedirs(TS_DIR, exist_ok=True)
-        cmd = media.build_timeshift_cmd(self.ffmpeg, self.urls[self.url_idx], TS_DIR, self.cfg["timeshift_minutes"])
+        self.ts_dir = os.path.join(TS_DIR, "%d" % int(time.time() * 1000))      # vlastní složka, starý timeshift se může ještě ukončovat
+        os.makedirs(self.ts_dir, exist_ok=True)
+        cmd = media.build_timeshift_cmd(self.ffmpeg, self.urls[self.url_idx], self.ts_dir, self.cfg["timeshift_minutes"])
         self.ts_job = FfmpegJob(cmd, os.path.join(CACHE_DIR, "timeshift.log"))
-        self.ts_job.ended.connect(lambda m: self.set_status("Timeshift: " + m))
+        self.ts_job.ended.connect(self.on_ts_ended)
         self.ts_job.start()
         self.ts_active = True
+        self._recover_timer.stop(); self._recovering = False
         self.player.stop()
         self.set_status("Timeshift: připravuji buffer…")
         self.ts_poll.start(1000)
 
+    def on_ts_ended(self, msg):
+        if self.ts_active:                 # ffmpeg skončil – vrátit se na živé vysílání, ne zůstat viset
+            self.stop_timeshift()
+            self.play_channel(self.current)
+            self.set_status("Timeshift: " + msg)
+
     def poll_timeshift(self):
-        idx = os.path.join(TS_DIR, "index.m3u8")
+        idx = os.path.join(self.ts_dir, "index.m3u8")
         try:
-            ok = os.path.exists(idx) and open(idx).read().count(".ts") >= 2
-        except Exception:
+            with open(idx) as f:
+                ok = f.read().count(".ts") >= 2
+        except OSError:
             ok = False
         if ok:
             self.ts_poll.stop()
-            self.player.setSource(QUrl.fromLocalFile(idx))
-            self.player.play()
+            self.open_url(QUrl.fromLocalFile(idx))
             self.seek_row.show()
             self.set_status("⏪ Timeshift aktivní")
 
     def stop_timeshift(self):
         self.ts_poll.stop()
+        self.player.stop()
         if self.ts_job:
-            self.ts_job.stop(); self.ts_job.wait(12000); self.ts_job = None
+            self.finish_job(self.ts_job, lambda d=self.ts_dir: shutil.rmtree(d, ignore_errors=True))
+            self.ts_job = None
         self.ts_active = False
         self.act_ts.setChecked(False)
         self.seek_row.hide()
-        shutil.rmtree(TS_DIR, ignore_errors=True)
+
+    def finish_job(self, job, then=None):
+        """Ukončí ffmpeg na pozadí (až 10 s dopisuje soubor); okno na něj nečeká."""
+        def done():
+            if job in self._closing_jobs:
+                self._closing_jobs.remove(job)
+            if then:
+                then()
+        self._closing_jobs.append(job)
+        job.finished.connect(done)
+        job.stop()
+        if job.isFinished():
+            done()
 
     def on_position(self, pos):
         if self.ts_active and not self.seekbar.isSliderDown():
@@ -1678,20 +1750,26 @@ class Win(QMainWindow):
             self.start_recording(ch, d.result_minutes(), "", d.result_opts())
 
     def stop_recording(self, rec):
-        rec.job.stop()
-        rec.job.wait(15000)
         if rec in self.recs:
             self.recs.remove(rec)
+
+        def saved():
+            if not self._quitting:
+                self.page_rec.refresh_files()
+                self.set_status(T("✅ Nahrávání ukončeno. Uloženo do: %s") % self.cfg["rec_dir"])
+        self.set_status(T("Ukládám nahrávku…"))
+        self.finish_job(rec.job, saved)
         self.after_rec_change()
-        self.set_status(T("✅ Nahrávání ukončeno. Uloženo do: %s") % self.cfg["rec_dir"])
 
     def stop_all_recordings(self):
         for r in list(self.recs):
             self.stop_recording(r)
 
     def on_rec_ended(self, rec, msg):
-        if rec in self.recs:
-            self.recs.remove(rec)
+        if rec not in self.recs:
+            return
+        self.recs.remove(rec)
+        self.finish_job(rec.job)       # vlákno ještě dobíhá, objekt musí do té doby existovat
         self.after_rec_change()
         self.set_status("%s: %s" % (rec.ch["name"], msg))
         log.warning("rec ended %s: %s", rec.ch["name"], msg)
@@ -1878,10 +1956,9 @@ class Win(QMainWindow):
             elif op == "cmd":
                 cmd = str(d.get("cmd", ""))
                 if cmd == "toggle": self.toggle_play()
-                elif cmd == "pause": self.player.pause()
-                elif cmd == "play":
-                    if self.current: self.player.play()
-                elif cmd == "stop": self.player.stop()
+                elif cmd == "pause": self.pause()
+                elif cmd == "play": self.resume()
+                elif cmd == "stop": self.stop_play()
                 elif cmd == "next": self.next_channel()
                 elif cmd == "prev": self.prev_channel()
                 elif cmd == "mute": self.toggle_mute()
@@ -1928,7 +2005,7 @@ class Win(QMainWindow):
             self.sleep_timer.start(mins * 60000)
 
     def on_sleep(self):
-        self.player.stop()
+        self.stop_play()
 
     def set_on_top(self, on):
         self.cfg["always_on_top"] = bool(on)
@@ -2109,12 +2186,13 @@ class Win(QMainWindow):
 
     def closeEvent(self, event):
         if not self._quitting and self.tray and self.cfg["close_to_tray"]:
-            self.player.pause()
+            self.pause()
             self.hide()
             if self.recs or self.cfg["schedules"] or self.cfg["series_rules"]:
                 self.tray.showMessage(APP_NAME, T("TV Watch běží na pozadí"), QSystemTrayIcon.MessageIcon.Information, 3000)
             event.ignore()
             return
+        self._quitting = True
         if self.health_worker and self.health_worker.isRunning():
             self.health_worker.stop()
         self.stop_all_recordings()
@@ -2122,11 +2200,19 @@ class Win(QMainWindow):
             self.stop_timeshift()
         self.cfg["geometry"] = bytes(self.saveGeometry().toHex()).decode()
         self.cfg.save()
-        self.player.stop()
+        self.stop_play()
+        self._watch.stop()
         self.logos.stop()
-        for t in [self.probe, self.health_worker, self.logos]:
+        self.hub.queue.clear()
+        if self.epg_worker:
+            self.epg_worker.stop()
+        self.hide()
+        for j in list(self._closing_jobs):          # nahrávky se musí v pořádku uzavřít
+            j.wait(12000)
+        shutil.rmtree(TS_DIR, ignore_errors=True)
+        for t in [self.probe, self.health_worker, self.logos, self.epg_worker, *self.hub.running.values()]:
             if t:
-                t.wait(2000)
+                t.wait(1500)
         event.accept()
         QApplication.quit()
 
@@ -2146,6 +2232,14 @@ def setup_logging():
 
 def main():
     setup_logging()
+    try:                             # tvrdý pád (ovladač, ffmpeg) zanechá stopu v crash.log
+        crash = open(os.path.join(CACHE_DIR, "crash.log"), "a", encoding="utf-8")
+        crash.write("--- %s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION)); crash.flush()
+        faulthandler.enable(crash)
+    except Exception:
+        log.exception("crash.log")
+    if not Config()["hw_decode"]:
+        os.environ["QT_FFMPEG_DECODING_HW_DEVICE_TYPES"] = ","
     sys.setswitchinterval(0.002)     # častější předávání GIL: okno a video nečekají na vlákna na pozadí
     args = sys.argv[1:]
     app = QApplication(sys.argv)
@@ -2183,4 +2277,7 @@ def main():
 
     if not (hidden and w.tray):
         w.show()
-    sys.exit(app.exec())
+    code = app.exec()
+    logging.shutdown()
+    sys.stdout and sys.stdout.flush()
+    os._exit(code)                   # vlákna čekající na síť už nesmí ukončení zdržet ani shodit

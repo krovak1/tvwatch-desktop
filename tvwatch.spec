@@ -1,5 +1,5 @@
 Name:           tvwatch
-Version:        4.0
+Version:        4.1
 Release:        1%{?dist}
 Summary:        IPTV přehrávač s EPG, nahráváním a plánováním
 License:        MIT
@@ -40,6 +40,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/tvwatch.png
 
 %changelog
+* Sun Dec 27 2026 Marek Chromý <marek@localhost> - 4.1-1
+- Obnova zaseknutého streamu, program česky/slovensky, okno neblokuje EPG, loga ani nahrávání
+
 * Sat Dec 19 2026 Marek Chromý <marek@localhost> - 4.0-1
 - Verze 4.0: nový vzhled (Tmavý, Světlý, Mušle), světlé ovládání videa, lepší párování programu
 

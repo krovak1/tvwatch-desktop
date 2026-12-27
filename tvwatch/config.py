@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "4.0"
+VERSION = "4.1"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")
@@ -35,9 +35,9 @@ COUNTRIES = {
 }
 EXTRA = {"Free-TV (svět)": "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"}
 EPG_DEFAULTS = [
+    "https://epgshare01.online/epgshare01/epg_ripper_%s1.xml.gz",   # %s = velké písmeno země (CZ, SK, DE …)
     "https://iptv-epg.org/files/epg-%s.xml.gz",
     "https://xmltv.live/epg/%s.xml.gz",
-    "https://epgshare01.online/epgshare01/epg_ripper_%s1.xml.gz",   # %s = velké písmeno země (CZ, SK, DE …)
 ]
 SRC_CUSTOM = "⊕ "
 
@@ -78,7 +78,7 @@ DEFAULT_CFG = {
     "ffmpeg_path": "",
     "rec_opts": None, "rec_profiles": {}, "nav_page": 0,
     "sources_enabled": None, "sources_custom": [], "filter": {}, "lists": {}, "list_current": "",
-    "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 12, "health_timeout": 6,
+    "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 12, "health_timeout": 6, "hw_decode": True,
     "epg_countries": "cz,sk",
     "countries": ["CZ", "SK"], "countries_browsed": [], "advanced_filters": False,
     "remote_enabled": True, "remote_pin": "", "remote_name": "",

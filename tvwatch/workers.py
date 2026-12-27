@@ -4,12 +4,14 @@ import logging
 import os
 import queue
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 
-from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QImage, QImageReader
 
 from .config import UA, LOGO_DIR, EPG_DIR, CACHE_DIR, HEALTH_FILE
 from .epg import EpgData, parse_xmltv
@@ -61,13 +63,16 @@ class ModeProbe(QThread):
 
 
 class LogoWorker(QThread):
-    ready = pyqtSignal(str, str)
+    """Stahuje, dekóduje a zmenšuje loga mimo okno. Loga z mezipaměti mají přednost před stahováním."""
+    ready = pyqtSignal(str, QImage)
+    SIZE = 96
 
     def __init__(self):
         super().__init__()
-        self.q = queue.Queue()
+        self.q = queue.PriorityQueue()
         self.seen = set()
         self._stop = False
+        self._n = 0
 
     @staticmethod
     def path_for(url):
@@ -76,13 +81,13 @@ class LogoWorker(QThread):
     def request(self, url):
         if url and url.startswith("http") and url not in self.seen:
             self.seen.add(url)
-            self.q.put(url)
+            self._n += 1
+            self.q.put((0 if os.path.exists(self.path_for(url)) else 1, self._n, url))
 
-    def run(self):
-        os.makedirs(LOGO_DIR, exist_ok=True)
+    def _one(self):
         while not self._stop:
             try:
-                url = self.q.get(timeout=0.5)
+                _, _, url = self.q.get(timeout=0.5)
             except queue.Empty:
                 continue
             p = self.path_for(url)
@@ -90,64 +95,109 @@ class LogoWorker(QThread):
                 if not os.path.exists(p):
                     req = urllib.request.Request(url, headers={"User-Agent": UA})
                     with urllib.request.urlopen(req, timeout=6) as r:
-                        data = r.read(1_000_000)
+                        data = r.read(3_000_000)
                     with open(p, "wb") as f:
                         f.write(data)
-                self.ready.emit(url, p)
+                rd = QImageReader(p)
+                rd.setDecideFormatFromContent(True)
+                sz = rd.size()
+                if sz.isValid() and max(sz.width(), sz.height()) > self.SIZE:
+                    rd.setScaledSize(sz.scaled(self.SIZE, self.SIZE, Qt.AspectRatioMode.KeepAspectRatio))
+                img = rd.read()
+                if not img.isNull() and not self._stop:
+                    self.ready.emit(url, img)
             except Exception:
                 pass
+
+    def run(self):
+        os.makedirs(LOGO_DIR, exist_ok=True)
+        ts = [threading.Thread(target=self._one, daemon=True) for _ in range(3)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
 
     def stop(self):
         self._stop = True
 
 
 class EpgWorker(QThread):
-    """groups = seznam skupin alternativ; z kazde skupiny se vezme prvni fungujici URL."""
+    """groups = [(země, [adresy])]. Pro Česko a Slovensko se doplňují i další zdroje, dokud některý kanál nemá program;
+    u ostatních zemí stačí první fungující adresa. Párování kanálů proběhne tady, okno na něj nečeká."""
     done = pyqtSignal(object, str)
 
-    def __init__(self, groups, ttl=6 * 3600, force=False):
+    def __init__(self, groups, chans=(), ttl=6 * 3600, force=False):
         super().__init__()
-        self.groups, self.ttl, self.force = groups, ttl, force
+        self.groups, self.chans, self.ttl, self.force = groups, list(chans), ttl, force
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
 
     def fetch(self, url):
+        """Stáhne soubor do mezipaměti (po částech, ne celý do paměti) a vrátí cestu."""
         os.makedirs(EPG_DIR, exist_ok=True)
         cache = os.path.join(EPG_DIR, hashlib.md5(url.encode()).hexdigest() + ".bin")
-        fresh = os.path.exists(cache) and time.time() - os.path.getmtime(cache) < self.ttl and not self.force
-        if fresh:
-            with open(cache, "rb") as f:
-                return f.read()
+        if os.path.exists(cache) and time.time() - os.path.getmtime(cache) < self.ttl and not self.force:
+            return cache
+        tmp = cache + ".part"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=40) as r:
-                data = r.read(200_000_000)
-            with open(cache, "wb") as f:
-                f.write(data)
-            return data
+            n = 0
+            with urllib.request.urlopen(req, timeout=40) as r, open(tmp, "wb") as f:
+                while True:
+                    if self._stop:
+                        raise OSError("zrušeno")
+                    c = r.read(262144)
+                    if not c:
+                        break
+                    n += len(c)
+                    if n > 60_000_000:
+                        raise ValueError("soubor EPG je příliš velký")
+                    f.write(c)
+            if not n:
+                raise ValueError("prázdná odpověď")
+            os.replace(tmp, cache)
+            return cache
         except Exception:
-            if os.path.exists(cache):
-                with open(cache, "rb") as f:
-                    return f.read()
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            if os.path.exists(cache) and not self._stop:
+                return cache
             raise
 
     def run(self):
         now = time.time()
         total = EpgData()
-        ok_urls, errs = [], []
-        for alts in self.groups:
-            for url in alts:
+        ok, errs = 0, []
+        for cc, urls in self.groups:
+            for url in urls:
+                if self._stop:
+                    return
+                path = None
                 try:
-                    data = self.fetch(url)
-                    part = parse_xmltv(data, now - 2 * 3600, now + 4 * 86400)
-                    if part.count() == 0:
+                    path = self.fetch(url)
+                    names, progs = parse_xmltv(path, now - 2 * 3600, now + 4 * 86400)
+                    if not progs:
                         raise ValueError("prázdný EPG")
-                    total.merge(part)
-                    ok_urls.append(url)
-                    break
+                    total.add(cc, names, progs)
+                    ok += 1
+                    log.info("EPG %s: %d kanálů", url, len(progs))
+                    if cc not in ("CZ", "SK") or not total.unmatched(self.chans, cc):
+                        break
                 except Exception as e:
                     errs.append("%s: %s" % (url, e))
                     log.warning("EPG %s: %s", url, e)
-        if ok_urls:
-            self.done.emit(total, "EPG: %d kanálů s programem" % total.count())
+                    if path and isinstance(e, (SyntaxError, ValueError, EOFError)):      # vadný soubor příště znovu stáhnout
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+        if ok:
+            n = sum(1 for c in self.chans if total.id_for(c))
+            self.done.emit(total, "EPG: %d/%d kanálů má program" % (n, len(self.chans)))
         else:
             self.done.emit(None, "EPG se nepodařilo načíst" + ((" (" + errs[-1] + ")") if errs else ""))
 

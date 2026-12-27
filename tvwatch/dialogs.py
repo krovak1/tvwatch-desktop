@@ -51,10 +51,12 @@ class SettingsDialog(QDialog):
         f = form()
         self.auto = QCheckBox(T("Při startu pustit poslední kanál")); self.auto.setChecked(cfg["autoplay_last"])
         self.recon = QCheckBox(T("Automaticky se znovu připojit po chybě")); self.recon.setChecked(cfg["auto_reconnect"])
+        self.hwdec = QCheckBox(T("Dekódovat video grafickou kartou (vypněte, když aplikace padá při přehrávání; po restartu)")); self.hwdec.setChecked(cfg["hw_decode"])
         self.tsmin = QSpinBox(); self.tsmin.setRange(5, 240); self.tsmin.setValue(cfg["timeshift_minutes"]); self.tsmin.setSuffix(" min")
         self.merge = QCheckBox(T("Sloučit duplicitní kanály")); self.merge.setChecked(cfg["merge_dups"])
         self.hide_dead = QCheckBox(T("Skrýt nefunkční kanály")); self.hide_dead.setChecked(cfg["hide_dead"])
         f.addRow(self.auto); f.addRow(self.recon); f.addRow(self.merge); f.addRow(self.hide_dead)
+        f.addRow(self.hwdec)
         f.addRow(T("Velikost timeshift bufferu"), self.tsmin)
         tabs.addTab(page(f), T("Přehrávání"))
 
@@ -212,6 +214,7 @@ class SettingsDialog(QDialog):
         c["merge_dups"] = self.merge.isChecked(); c["hide_dead"] = self.hide_dead.isChecked()
         c["close_to_tray"] = self.tray.isChecked(); c["start_minimized"] = self.minim.isChecked()
         c["autoplay_last"] = self.auto.isChecked(); c["auto_reconnect"] = self.recon.isChecked()
+        c["hw_decode"] = self.hwdec.isChecked()
         return self.autostart.isChecked()
 
 
