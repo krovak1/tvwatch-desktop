@@ -11,6 +11,13 @@ from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QVBoxLayout, QHBoxLa
 
 from . import media, recopts
 from .i18n import T
+from .recserver import vid_of
+
+
+def when(d):
+    from .epgview import DAYS_CS
+    from . import i18n
+    return "%s %s" % (DAYS_CS[d.weekday()] if i18n.LANG == "cs" else d.strftime("%a"), d.strftime("%d.%m. %H:%M"))
 
 
 class RecOptionsWidget(QWidget):
@@ -272,6 +279,7 @@ class RecordingsPage(QWidget):
     def __init__(self, app):
         super().__init__()
         self.app = app
+        self.pc_only = []
         top_v = QVBoxLayout(self); top_v.setContentsMargins(0, 0, 0, 0); top_v.setSpacing(12)
         t = QLabel(T("Nahrávky")); t.setObjectName("H1"); top_v.addWidget(t)
         h = QHBoxLayout(); h.setSpacing(20); top_v.addLayout(h, 1)
@@ -298,6 +306,14 @@ class RecordingsPage(QWidget):
 
         right = QVBoxLayout(); right.setSpacing(10)
         top = QHBoxLayout(); top.addWidget(self.head(T("Hotové nahrávky"))); top.addStretch()
+        self.src = "pc"
+        self.src_grp = QButtonGroup(self); self.src_box = QWidget(); sb = QHBoxLayout(self.src_box); sb.setContentsMargins(0, 0, 0, 0); sb.setSpacing(6)
+        self.src_btns = {}
+        for k, tx in (("pc", T("Tento počítač")), ("srv", T("Server"))):
+            b = QPushButton(tx); b.setObjectName("Tab"); b.setCheckable(True); b.setChecked(k == "pc")
+            b.clicked.connect(lambda _=False, k=k: self.set_src(k))
+            self.src_grp.addButton(b); sb.addWidget(b); self.src_btns[k] = b
+        self.src_box.hide(); top.addWidget(self.src_box)
         self.folder_lbl = QLabel(""); self.folder_lbl.setObjectName("Hint"); top.addWidget(self.folder_lbl)
         right.addLayout(top)
         self.files = QListWidget(); self.files.setObjectName("Panel"); self.files.itemDoubleClicked.connect(lambda *_: self.play())
@@ -308,8 +324,13 @@ class RecordingsPage(QWidget):
             b = QPushButton(text); b.clicked.connect(fn)
             if name: b.setObjectName(name)
             row.addWidget(b)
+            if fn in (self.open_folder, self.delete):
+                self.pc_only.append(b)
+        self.b_cloud = QPushButton(T("Poslat do cloudu")); self.b_cloud.clicked.connect(self.cloud); self.b_cloud.hide(); row.addWidget(self.b_cloud)
+        self.files.currentItemChanged.connect(lambda *_: self.cloud_button())
         row.addStretch()
         right.addLayout(row)
+        self.note = QLabel(""); self.note.setObjectName("Hint"); self.note.setWordWrap(True); self.note.hide(); right.addWidget(self.note)
         h.addLayout(right, 1)
 
         self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(1000)
@@ -373,8 +394,17 @@ class RecordingsPage(QWidget):
         self.sched.clear(); self.rules.clear()
         for s in sorted(self.app.cfg["schedules"], key=lambda x: x["start"]):
             dt = datetime.fromisoformat(s["start"])
-            it = QListWidgetItem("%s   %s%s   (%d min)" % (dt.strftime("%a %d.%m. %H:%M"), s["name"], (" – " + s["title"]) if s.get("title") else "", s["minutes"]))
+            it = QListWidgetItem("%s   %s%s   (%d min)" % (when(dt), s["name"], (" – " + s["title"]) if s.get("title") else "", s["minutes"]))
             it.setData(Qt.ItemDataRole.UserRole, s)
+            self.sched.addItem(it)
+        st, me = self.app.sync.state, self.app.sync.me
+        for i, j in sorted(st.all("job").items(), key=lambda x: x[1]["start"]):
+            d = st.get("done:" + i) or {}
+            if j.get("srv") == me or d.get("st") == "ok" or j["stop"] < time.time() - 86400:
+                continue
+            state = {"plan": T("naplánováno na serveru"), "rec": T("server nahrává"), "err": "⚠ " + (d.get("msg") or "")}.get(d.get("st"), T("čeká na server"))
+            it = QListWidgetItem("%s   %s – %s\n%s" % (when(datetime.fromtimestamp(j["start"])), j["ch"].get("name", ""), j.get("title", ""), state))
+            it.setData(Qt.ItemDataRole.UserRole, {"_job": i})
             self.sched.addItem(it)
         for rl in self.app.cfg["series_rules"]:
             it = QListWidgetItem("%s  •  %s" % (rl["title"], rl["name"]))
@@ -390,6 +420,10 @@ class RecordingsPage(QWidget):
         it = self.sched.currentItem()
         if it:
             s = it.data(Qt.ItemDataRole.UserRole)
+            job = s.get("_job") or s.get("job")
+            if job:                      # požadavek zmizí na všech zařízeních a server nahrávání zruší
+                self.app.sync.state.put("job:" + job, None)
+                self.app.sync.soon(200)
             c["schedules"] = [x for x in c["schedules"] if x != s]
         it = self.rules.currentItem()
         if it:
@@ -397,7 +431,75 @@ class RecordingsPage(QWidget):
             c["series_rules"] = [x for x in c["series_rules"] if x != s]
         c.save(); self.refresh_plan()
 
+    # --------------------------------------------------------- server a cloud
+    def on_sync(self):
+        sid, s = self.app.sync.other_server()
+        self.src_box.setVisible(bool(sid))
+        if sid:
+            self.src_btns["srv"].setText(T("Server: %s") % s["name"])
+        elif self.src == "srv":
+            self.src_btns["pc"].setChecked(True); self.set_src("pc")
+        if self.isVisible():
+            self.refresh_plan(); self.refresh_files()
+
+    def set_src(self, k):
+        self.src = k
+        for b in self.pc_only:
+            b.setVisible(k == "pc")
+        self.refresh_files()
+
+    def vid(self):
+        it = self.files.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole + 1) if it else None
+
+    def cloud_state(self, vid):
+        st = self.app.sync.state
+        v, want = st.get("vid:" + vid), st.get("up:" + vid)
+        if not v:
+            return ""
+        if v.get("cloud"):
+            return T("je v cloudu") if want else T("maže se z cloudu")
+        if want:
+            return ("⚠ " + v["err"]) if v.get("err") else T("posílá se do cloudu %d %%") % v["pct"] if v.get("pct") else T("čeká na odeslání do cloudu")
+        return ""
+
+    def cloud_button(self):
+        vid, s = self.vid(), self.app.sync
+        v = s.state.get("vid:" + vid) if vid else None
+        self.b_cloud.setVisible(bool(v) and s.sync.target() is not None)
+        if v:
+            self.b_cloud.setText(T("Smazat z cloudu") if v.get("cloud") else T("Zastavit posílání") if s.state.get("up:" + vid) and not v.get("err") else T("Poslat do cloudu"))
+
+    def cloud(self):
+        vid, s = self.vid(), self.app.sync
+        v = s.state.get("vid:" + vid) if vid else None
+        if v:
+            s.want_cloud(vid, not v.get("cloud") and (not s.state.get("up:" + vid) or bool(v.get("err"))))
+            self.refresh_files()
+
+    def refresh_server(self):
+        sid, s = self.app.sync.other_server()
+        self.folder_lbl.setText("")
+        self.files.clear()
+        st = self.app.sync.state
+        vids = [(i, v) for i, v in st.all("vid").items() if v.get("srv") != self.app.sync.me]
+        for i, v in sorted(vids, key=lambda x: -x[1].get("t", 0)):
+            info = [v["ch"]] if v.get("ch") and v["ch"] != v["name"] else []
+            info += [datetime.fromtimestamp(v.get("t", 0)).strftime("%d.%m.%Y %H:%M"), fmt_size(v.get("size", 0)), self.cloud_state(i)]
+            it = QListWidgetItem("%s\n%s" % (v["name"], "  •  ".join(x for x in info if x)))
+            it.setData(Qt.ItemDataRole.UserRole + 1, i)
+            self.files.addItem(it)
+        if not vids:
+            it = QListWidgetItem(T("Na serveru zatím nejsou žádné nahrávky.")); it.setFlags(Qt.ItemFlag.NoItemFlags); self.files.addItem(it)
+
     def refresh_files(self):
+        keep = self.files.currentRow()
+        self.refresh_server() if self.src == "srv" else self.refresh_local()
+        if 0 <= keep < self.files.count():
+            self.files.setCurrentRow(keep)
+        self.cloud_button()
+
+    def refresh_local(self):
         folder = self.app.cfg["rec_dir"]
         self.folder_lbl.setText(folder)
         self.files.clear()
@@ -410,11 +512,14 @@ class RecordingsPage(QWidget):
             it = QListWidgetItem(T("Zatím žádné nahrávky.")); it.setFlags(Qt.ItemFlag.NoItemFlags); self.files.addItem(it)
         for p in sorted(files, key=os.path.getmtime, reverse=True)[:500]:
             try:
-                it = QListWidgetItem("%s\n%s  •  %s" % (os.path.relpath(p, folder), fmt_size(os.path.getsize(p)),
-                                                          datetime.fromtimestamp(os.path.getmtime(p)).strftime("%d.%m.%Y %H:%M")))
+                vid = vid_of(os.path.relpath(p, folder)) if self.app.sync.serving else ""
+                cs = self.cloud_state(vid) if vid else ""
+                it = QListWidgetItem("%s\n%s  •  %s%s" % (os.path.relpath(p, folder), fmt_size(os.path.getsize(p)),
+                                                          datetime.fromtimestamp(os.path.getmtime(p)).strftime("%d.%m.%Y %H:%M"), "  •  " + cs if cs else ""))
             except OSError:
                 continue
             it.setData(Qt.ItemDataRole.UserRole, p)
+            it.setData(Qt.ItemDataRole.UserRole + 1, vid)
             self.files.addItem(it)
 
     def sel(self):
@@ -422,6 +527,10 @@ class RecordingsPage(QWidget):
         return it.data(Qt.ItemDataRole.UserRole) if it else None
 
     def play(self):
+        if self.src == "srv":
+            if self.vid():
+                self.app.play_vod(self.vid())
+            return
         p = self.sel()
         if p:
             QDesktopServices.openUrl(QUrl.fromLocalFile(p))

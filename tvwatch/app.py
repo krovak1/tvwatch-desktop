@@ -8,10 +8,11 @@ import time
 import shutil
 import logging
 import subprocess
+import threading
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
-from PyQt6.QtCore import (Qt, QTimer, QUrl, QEvent, QSize, QByteArray)
+from PyQt6.QtCore import (Qt, QTimer, QUrl, QEvent, QSize, QByteArray, pyqtSignal)
 from PyQt6.QtGui import QIcon, QPixmap, QShortcut, QKeySequence, QAction, QBrush, QColor, QCursor
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
@@ -39,10 +40,13 @@ from . import media
 from .media import MODE_COPY
 from . import recopts
 from .epgview import EpgPage
+from .homepage import HomePage
 from .recui import RecordingsPage, RecordDialog
 from .workers import load_health, Loader, LogoWorker, EpgWorker, HealthWorker, FfmpegJob, DirectJob, ModeProbe
 from .dialogs import SettingsDialog, ScheduleDialog
 from .remote import RemoteServer
+from .syncapp import SyncApp
+from . import bridge, cloud, home
 
 log = logging.getLogger("tvwatch")
 UR = Qt.ItemDataRole.UserRole
@@ -77,13 +81,19 @@ def brand_pixmap(size):
         return app_icon().pixmap(size, size)
 
 
+HOME_PAGE = 5
+
+
 class Rec:
     def __init__(self, ch, job, start, deadline, path, title="", opts=None):
         self.opts = opts or recopts.full()
         self.ch, self.job, self.start, self.deadline, self.path, self.title = ch, job, start, deadline, path, title
+        self.job_id, self.tries, self.url_idx = "", 0, 0         # požadavek z jiného zařízení, pokusy o navázání po výpadku
 
 
 class Win(QMainWindow):
+    vod_ready = pyqtSignal(str, str, str)
+
     def __init__(self):
         super().__init__()
         self.cfg = Config()
@@ -115,6 +125,8 @@ class Win(QMainWindow):
         self._recovering = False
         self._frames = 0; self._frames_seen = 0
         self._last_frame = time.time(); self._good_since = 0.0; self._last_pos_ms = -1
+        self.closing_paths = set()    # soubory, které se ještě dopisují
+        self.vod, self._vod_pos, self._vod_saved = None, 0, 0.0      # přehrávaná nahrávka ze serveru
         self._closing_jobs = []       # nahrávání a timeshift, které se ještě ukládají
         self._epg_again = False
         self.recs = []
@@ -168,6 +180,8 @@ class Win(QMainWindow):
         self.stats_timer = QTimer(self); self.stats_timer.timeout.connect(self.update_stats)
         self.ui_timer = QTimer(self); self.ui_timer.timeout.connect(self.poll_ui); self.ui_timer.start(200)
 
+        self._vod_last = 0
+        self.vod_ready.connect(self.on_vod_ready)
         self.build_ui()
         self.apply_theme()
         self.setup_shortcuts()
@@ -176,9 +190,10 @@ class Win(QMainWindow):
             self.restoreGeometry(QByteArray.fromHex(self.cfg["geometry"].encode()))
         if self.cfg["always_on_top"]:
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        self.lst.setFocus()
         QTimer.singleShot(100, self.startup_load)
         self.start_probe()
+        self.sync = SyncApp(self)
+        self.sync.changed.connect(self.on_sync_changed)
 
     # ------------------------------------------------------------ detekce enkoderu
     def start_probe(self):
@@ -254,6 +269,7 @@ class Win(QMainWindow):
         self.delegate.set_theme(t, self.cur_accent())
         self.lst.viewport().update()
         self.page_epg.apply_theme(t, self.cur_accent())
+        self.page_home.apply_theme(t, self.cur_accent(), bool(ACCENTS.get(self.cfg["accent"])))
         self.style_overlay()
         self.set_np_logo(self.current)
         self.idle_ic.setPixmap(icon("tv", t["dim"], 72).pixmap(72, 72))
@@ -298,7 +314,7 @@ class Win(QMainWindow):
             return
         w = 9999 if getattr(self, "_fs_on", False) else self.width() - 212 - 376 - 80
         self.vol_label.setVisible(w > 660)
-        self.live_lbl.setVisible(w > 660 and not self.ts_active)
+        self.live_lbl.setVisible(w > 660 and not self.ts_active and not self.vod)
         self.btn_shot.setVisible(w > 600); self.btn_recopt.setVisible(w > 600)
 
     def on_search_text(self, *_):
@@ -326,15 +342,15 @@ class Win(QMainWindow):
         self.nav_group = QButtonGroup(self); self.nav_btns = []
         self.rec_label = QLabel(""); self.rec_label.setObjectName("Rec"); self.rec_label.hide()
         self.rec_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        for i, (txt, ic) in enumerate(((T("Televize"), "tv"), (T("Program"), "guide"), (T("Nahrávky"), "film"),
-                                       (T("Zdroje"), "globe"), (T("Nastavení"), "settings"))):
-            if i == 4:
+        for i, (page, txt, ic) in enumerate(((HOME_PAGE, T("Domů"), "home"), (0, T("Televize"), "tv"), (1, T("Program"), "guide"), (2, T("Nahrávky"), "film"),
+                                       (3, T("Zdroje"), "globe"), (4, T("Nastavení"), "settings"))):
+            if page == 4:
                 nv.addStretch(); nv.addWidget(self.rec_label); nv.addSpacing(6)
             b = NavButton(txt, ic)
             b.setToolTip("%s  (Ctrl+%d)" % (txt, i + 1))
-            b.clicked.connect(lambda _, k=i: self.set_page(k))
+            b.page = page
+            b.clicked.connect(lambda _, k=page: self.set_page(k))
             self.nav_group.addButton(b); self.nav_btns.append(b); nv.addWidget(b)
-        self.nav_btns[0].setChecked(True)
         ver = QLabel("v" + VERSION); ver.setObjectName("Version")
         nv.addWidget(ver)
         h.addWidget(self.nav)
@@ -538,6 +554,9 @@ class Win(QMainWindow):
         self.page_src = HostPage(lambda: SourcesDialog(self.hub, self.cfg, self), self.after_sources, lambda: self.set_page(0))
         self.page_set = HostPage(lambda: SettingsDialog(self.cfg, self.modes, self), self.after_settings, lambda: self.set_page(0))
         self.stack.addWidget(self.page_src); self.stack.addWidget(self.page_set)
+        # ---- stránka 5: Domů (v menu první)
+        self.page_home = HomePage(self)
+        self.stack.addWidget(self.page_home)
         self.stats_label = QLabel(""); self.stats_label.setObjectName("Hint"); self.stats_label.hide()
         self.mainv.addWidget(self.stats_label)
         h.addWidget(self.main, 1)
@@ -546,6 +565,7 @@ class Win(QMainWindow):
         self.update_overlay_state()
         self.update_source_buttons()
         self.refill_lists()
+        self.set_page(HOME_PAGE)
 
     def build_track_menu(self):
         m = QMenu(self)
@@ -612,8 +632,8 @@ class Win(QMainWindow):
         sc(Qt.Key.Key_MediaNext, self.next_channel); sc(Qt.Key.Key_MediaPrevious, self.prev_channel)
         sc(Qt.Key.Key_VolumeMute, self.toggle_mute)
 
-        for i in range(5):
-            sc("Ctrl+%d" % (i + 1), lambda k=i: self.set_page(k))
+        for i, b in enumerate(self.nav_btns):
+            sc("Ctrl+%d" % (i + 1), lambda k=b.page: self.set_page(k))
 
     def key_space(self):
         w = QApplication.focusWidget()
@@ -1052,6 +1072,7 @@ class Win(QMainWindow):
 
     def update_epg_now(self):
         if not self.current:
+            self.page_home.later()
             return
         cur, nxt = self.now_next(self.current)
         if cur:
@@ -1090,6 +1111,14 @@ class Win(QMainWindow):
         if channel:
             return [(channel, p) for p in self.epg.upcoming(channel, now)]
         return []
+
+    def home_channels(self):
+        scope = S.selected_countries(self.cfg)
+        return [c for c in self.channels if self.in_scope(c, scope)]
+
+    def show_in_guide(self, ch, p=None):
+        self.set_page(1)
+        self.page_epg.show_program(ch, p)
 
     def open_epg(self):
         self.set_page(1)
@@ -1228,6 +1257,7 @@ class Win(QMainWindow):
         elif order == "quality":
             rk = {"4K": 0, "FHD": 1, "HD": 2, "": 3, "SD": 4}
             rows.sort(key=lambda c: (rk.get(c.get("quality", ""), 3), c["name"].lower()))
+        self.page_home.later()
         self.update_list_info(len(pool), len(rows))
         self.lst.setUpdatesEnabled(False)
         self.lst.clear()
@@ -1250,6 +1280,7 @@ class Win(QMainWindow):
 
     def refresh_item_texts(self):
         self._ni_cache.clear()
+        self.page_home.later()
         self.lst.viewport().update()
 
     def on_rows_moved(self, *_):
@@ -1301,6 +1332,7 @@ class Win(QMainWindow):
             self.set_np_logo(self.current)
         if self.stack.currentIndex() == 1:
             self.page_epg.grid.viewport().update()
+        self.page_home.later()
 
     def logo_pixmap(self, ch):
         url = ch.get("logo")
@@ -1321,6 +1353,8 @@ class Win(QMainWindow):
         for sc in self.cfg["schedules"]:
             if sc["url"] == ch["url"] and sc.get("epg_start") == p[0]:
                 return 1
+        if (ch["url"], int(p[0])) in self.sync.ordered:
+            return 1
         return 0
 
     def on_item_clicked(self, it):
@@ -1328,6 +1362,8 @@ class Win(QMainWindow):
             self.play_channel(it.data(UR))
 
     def play_selected(self):
+        if self.stack.currentIndex() == HOME_PAGE:
+            self.page_home.activate()
         if self.stack.currentIndex() != 0:
             return
         it = self.lst.currentItem()
@@ -1346,12 +1382,16 @@ class Win(QMainWindow):
     def prev_channel(self): self.step_channel(-1)
 
     # ------------------------------------------------------------ prehravani
-    def play_channel(self, ch):
+    def play_channel(self, ch, vod=None):
         if not ch:
             return
+        self.save_vod_pos()
         if self.ts_active:
             self.stop_timeshift()
         self.current = ch
+        self.vod = vod
+        self.seek_row.setVisible(bool(vod)); self.btn_live.setVisible(not vod); self.fit_controls()
+        self.btn_rec.setEnabled(not vod); self.btn_recopt.setEnabled(not vod); self.act_ts.setEnabled(not vod)
         if self.stack.currentIndex() != 0 and not self.isFullScreen():
             self.set_page(0)
         self.urls = [ch["url"]] + list(ch.get("alts", []))
@@ -1366,11 +1406,14 @@ class Win(QMainWindow):
             self.idle.hide(); self.video.show()
             self.stage.setProperty("idle", False)
             self.stage.style().unpolish(self.stage); self.stage.style().polish(self.stage)
-        rec = [c for c in self.cfg["recent"] if c["url"] != ch["url"]]
-        keep = {k: ch.get(k) for k in ("name", "url", "group", "logo", "tvg_id", "alts", "country")}
-        self.cfg["recent"] = [keep] + rec[:29]
-        self.cfg["last_channel"] = keep
-        self.cfg.save()
+        if not vod:
+            rec = [c for c in self.cfg["recent"] if c["url"] != ch["url"]]
+            keep = {k: ch.get(k) for k in ("name", "url", "group", "logo", "tvg_id", "alts", "country")}
+            self.cfg["recent"] = [keep] + rec[:29]
+            self.cfg["last_channel"] = keep
+            self.cfg.save()
+            if not self.sync.state.rec_only:
+                self.sync.state.put("seen:" + ch["url"], bridge.chan(ch))
         self.setWindowTitle("%s – %s" % (ch["name"], APP_NAME))
         self.set_status(T("▶ Přehrávám: %s") % ch["name"])
         self.update_fav_button()
@@ -1455,9 +1498,12 @@ class Win(QMainWindow):
             d = self.player.duration()
             if d > 0 and self.player.isSeekable():
                 self.want_play = False                  # skončilo běžné video, ne živé vysílání
+                self.save_vod_pos(done=True)
             else:
                 self.recover(T("vysílání se přerušilo"))
         elif st in (M.BufferedMedia, M.LoadedMedia):
+            if self.vod and self._vod_pos and self.player.isSeekable():
+                self.player.setPosition(self._vod_pos); self._vod_pos = 0
             self.set_status(T("▶ Přehrávám: %s") % self.current["name"])
 
     def on_player_error(self, error, message):
@@ -1489,6 +1535,8 @@ class Win(QMainWindow):
 
     def _do_recover(self):
         self._recovering = False
+        if self.vod:
+            self._vod_pos = self._vod_last
         if self.current and self.want_play and not self.ts_active:
             self.open_url(self.urls[self.url_idx])
 
@@ -1642,11 +1690,77 @@ class Win(QMainWindow):
             done()
 
     def on_position(self, pos):
-        if self.ts_active and not self.seekbar.isSliderDown():
+        if (self.ts_active or self.vod) and not self.seekbar.isSliderDown():
             self.seekbar.setValue(pos)
+        if self.vod and pos > 1000 and not self._vod_pos:
+            self._vod_last = pos
+            if time.time() - self._vod_saved > 60:
+                self.save_vod_pos()
 
     def on_duration(self, dur):
         self.seekbar.setRange(0, max(0, dur))
+
+    # ------------------------------------------------------------ nahrávky ze serveru
+    def save_vod_pos(self, done=False):
+        """Místo, kde se skončilo, je společné: dokoukat jde i na jiném zařízení."""
+        if self.vod and self._vod_last > 5000:
+            self._vod_saved = time.time()
+            d = int(self.player.duration() / 1000)
+            s = int(self._vod_last / 1000)
+            self.sync.state.put("pos:" + self.vod, [0 if done or d and s > d * .96 else s, d])
+
+    def play_vod(self, vid):
+        """Najde, odkud nahrávka půjde přehrát (server v síti, nebo cloud), a pustí ji."""
+        self.set_status(T("Hledám nahrávku…"))
+
+        def job():
+            try:
+                res = self.sync.sync.play_url(vid)
+            except cloud.CloudError as e:
+                res = (None, str(e))
+            except Exception as e:
+                res = (None, str(e))
+            self.vod_ready.emit(vid, res[0] or "", res[1])
+        threading.Thread(target=job, daemon=True).start()
+
+    def on_vod_ready(self, vid, url, info):
+        v = self.sync.state.get("vid:" + vid) or {}
+        if not url:
+            self.set_status("⚠ " + T(info))
+            return
+        self.play_channel({"name": v.get("name") or T("Nahrávka"), "url": url, "group": T("Nahrávka ze serveru") if info == "server" else T("Nahrávka z cloudu"),
+                           "logo": "", "tvg_id": "", "country": "", "alts": []}, vod=vid)
+        self._vod_pos = self._vod_last = ((self.sync.state.get("pos:" + vid) or [0])[0]) * 1000
+        self._vod_saved = time.time()
+
+    def channel_for(self, c):
+        """Kanál z požadavku jiného zařízení: když ho tady máme, použijí se i jeho záložní adresy."""
+        url = c.get("url")
+        for x in self.channels:
+            if x["url"] == url or url in (x.get("alts") or ()):
+                return x
+        return bridge.back(c)
+
+    def on_shared(self, hit):
+        """Jiné zařízení změnilo společné nastavení nebo seznamy."""
+        if "theme" in hit:
+            self.apply_theme()
+        if "src" in hit:
+            self.hub.load_cache()
+            self.apply_sources()
+            self.update_sources()
+        elif "chan" in hit:
+            self.rebuild_channels(); self.refill_lists(); self.rebuild_groups(); self.refilter()
+        self.update_fav_button()
+        self.page_home.later()
+
+    def on_sync_changed(self):
+        self.page_rec.on_sync()
+        self.page_epg.on_sync()
+        self.page_home.later()
+        d = self.page_set.d
+        if d is not None:
+            d.refresh_cloud()
 
     def seek_rel(self, ms):
         self.player.setPosition(max(0, min(self.player.duration(), self.player.position() + ms)))
@@ -1756,7 +1870,7 @@ class Win(QMainWindow):
         else:
             self.start_recording(self.current)
 
-    def start_recording(self, ch, minutes=None, title="", opts=None):
+    def start_recording(self, ch, minutes=None, title="", opts=None, job_id=""):
         if self.rec_for(ch):
             return False
         o = recopts.full(opts or self.cfg["rec_opts"])
@@ -1777,6 +1891,7 @@ class Win(QMainWindow):
         else:
             job = DirectJob(ch["url"], path)
         rec = Rec(ch, job, time.time(), time.time() + minutes * 60 if minutes else None, path, title, o)
+        rec.job_id = job_id
         job.ended.connect(lambda msg, r=rec: self.on_rec_ended(r, msg))
         job.start()
         self.recs.append(rec)
@@ -1785,6 +1900,7 @@ class Win(QMainWindow):
         self.page_rec.refresh_active()
         self.page_epg.grid.viewport().update()
         self.set_status("🔴 %s: %s (%s)" % (T("Nahrávání"), ch["name"], recopts.describe(o)))
+        self.sync.rec_started(rec)
         return True
 
     def record_with_options(self, ch=None):
@@ -1803,7 +1919,11 @@ class Win(QMainWindow):
         if rec in self.recs:
             self.recs.remove(rec)
 
+        self.closing_paths.add(rec.path)
+
         def saved():
+            self.closing_paths.discard(rec.path)
+            self.sync.rec_saved(rec)
             if not self._quitting:
                 self.page_rec.refresh_files()
                 self.set_status(T("✅ Nahrávání ukončeno. Uloženo do: %s") % self.cfg["rec_dir"])
@@ -1819,10 +1939,30 @@ class Win(QMainWindow):
         if rec not in self.recs:
             return
         self.recs.remove(rec)
-        self.finish_job(rec.job)       # vlákno ještě dobíhá, objekt musí do té doby existovat
+        self.closing_paths.add(rec.path)
+        left = (rec.deadline or 0) - time.time()
+        retry = left > 60 and rec.tries < 20 and not self._quitting
+
+        def saved():
+            self.closing_paths.discard(rec.path)
+            self.sync.rec_saved(rec, msg) if not (retry and rec.job_id) else self.sync.rescan()
+        self.finish_job(rec.job, saved)       # vlákno ještě dobíhá, objekt musí do té doby existovat
         self.after_rec_change()
+        if retry:                      # vysílání vypadlo uprostřed plánované nahrávky: navázat dalším souborem
+            QTimer.singleShot(min(30000, 3000 * (rec.tries + 1)), lambda: self.resume_recording(rec))
         self.set_status("%s: %s" % (rec.ch["name"], msg))
         log.warning("rec ended %s: %s", rec.ch["name"], msg)
+
+    def resume_recording(self, rec):
+        left = (rec.deadline - time.time()) / 60
+        if left < .5 or self._quitting or self.rec_for(rec.ch):
+            return
+        if rec.job_id and not self.sync.state.get("job:" + rec.job_id):
+            return                     # mezitím zrušeno z mobilu
+        urls = [rec.ch["url"]] + list(rec.ch.get("alts") or [])
+        ch = dict(rec.ch, url=urls[1], alts=urls[2:] + urls[:1]) if len(urls) > 1 else rec.ch
+        if self.start_recording(ch, left, rec.title, rec.opts, rec.job_id):
+            self.recs[-1].tries = rec.tries + 1
 
     def after_rec_change(self):
         if not self.recs:
@@ -1893,8 +2033,8 @@ class Win(QMainWindow):
             remain = (end - time.time()) / 60
             if remain <= 0.5:
                 continue
-            ch = {"name": s["name"], "url": s["url"], "group": "", "logo": "", "tvg_id": s.get("tvg_id", "")}
-            self.start_recording(ch, remain, s.get("title", ""), s.get("opts"))
+            ch = {"name": s["name"], "url": s["url"], "group": "", "logo": "", "tvg_id": s.get("tvg_id", ""), "alts": s.get("alts") or []}
+            self.start_recording(ch, remain, s.get("title", ""), s.get("opts"), s.get("job", ""))
             self.notify("🔴 %s: %s" % (s["name"], s.get("title", "")))
 
     # ------------------------------------------------------------ zdravi kanalu
@@ -1967,10 +2107,8 @@ class Win(QMainWindow):
         self.apply_remote()
 
     def apply_remote(self):
-        if self.cfg["remote_enabled"]:
-            self.remote.start()
-        else:
-            self.remote.stop()
+        if hasattr(self, "sync"):          # při spouštění se volá ještě před synchronizací
+            self.sync.apply_role()
 
     def remote_state(self):
         c = self.current
@@ -2189,14 +2327,15 @@ class Win(QMainWindow):
             self.sidebar_box.setVisible(i == 0)       # seznam kanálů jen u přehrávače, ostatní stránky mají celou šířku
         for b in self.head_tools:
             b.setVisible(i == 0)
-        for k, b in enumerate(self.nav_btns):
-            b.setChecked(k == i)
+        for b in self.nav_btns:
+            b.setChecked(b.page == i)
         if i == 2:
             self.page_rec.refresh()
         self.show_overlay(True)
 
     def play_from_page(self, ch):
-        self.play_channel(ch)
+        if not (self.current and self.current["url"] == ch["url"] and self.want_play):   # co už hraje, se nespouští znovu
+            self.play_channel(ch)
         self.set_page(0)
 
     def update_overlay_state(self):
@@ -2258,16 +2397,18 @@ class Win(QMainWindow):
         if not self._quitting and self.tray and self.cfg["close_to_tray"]:
             self.pause()
             self.hide()
-            if self.recs or self.cfg["schedules"] or self.cfg["series_rules"]:
+            if self.recs or self.cfg["schedules"] or self.cfg["series_rules"] or self.cfg["server"]:
                 self.tray.showMessage(APP_NAME, T("TV Watch běží na pozadí"), QSystemTrayIcon.MessageIcon.Information, 3000)
             event.ignore()
             return
         self._quitting = True
         if self.health_worker and self.health_worker.isRunning():
             self.health_worker.stop()
+        self.save_vod_pos()
         self.stop_all_recordings()
         if self.ts_active:
             self.stop_timeshift()
+        self.sync.stop()
         self.cfg["geometry"] = bytes(self.saveGeometry().toHex()).decode()
         self.cfg.save()
         self.stop_play()
@@ -2302,6 +2443,7 @@ def setup_logging():
 
 def main():
     setup_logging()
+    cloud.setup_tls()
     try:                             # tvrdý pád (ovladač, ffmpeg) zanechá stopu v crash.log
         crash = open(os.path.join(CACHE_DIR, "crash.log"), "a", encoding="utf-8")
         crash.write("--- %s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), VERSION)); crash.flush()

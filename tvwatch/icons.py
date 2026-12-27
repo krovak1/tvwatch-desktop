@@ -28,6 +28,7 @@ _P = {
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.7h.01"/>',
     "check": '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "left": '<path d="m14.5 5-7 7 7 7"/>', "right": '<path d="m9.5 5 7 7-7 7"/>',
     "home": '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
     "link": '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
@@ -94,10 +95,12 @@ def icon(name, color="#e5e7eb", size=20):
 
 
 TILES = {
+    "home": ("#f43f5e", "#8b5cf6"),
     "tv": ("#14b8a6", "#0ea5e9"), "guide": ("#a855f7", "#ec4899"), "film": ("#ef4444", "#f97316"), "globe": ("#22c55e", "#14b8a6"),
     "settings": ("#64748b", "#475569"), "star": ("#fbbf24", "#f97316"), "clock": ("#f97316", "#f59e0b"),
 }
 TINT = {
+    "left": "#60a5fa", "right": "#60a5fa",
     "search": "#38bdf8", "refresh": "#2dd4bf", "filter": "#a78bfa", "sort": "#60a5fa", "globe": "#38bdf8", "star": "#fbbf24", "star-fill": "#fbbf24",
     "prev": "#38bdf8", "next": "#38bdf8", "vol": "#38bdf8", "vol-low": "#38bdf8", "mute": "#f87171", "sliders": "#4ade80", "camera": "#fb923c",
     "captions": "#a78bfa", "more": "#94a3b8", "fullscreen": "#a78bfa", "exit-fullscreen": "#a78bfa", "back30": "#38bdf8", "fwd30": "#38bdf8",

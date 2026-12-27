@@ -140,6 +140,44 @@ class SettingsDialog(QDialog):
         info.setObjectName("Hint"); info.setWordWrap(True); f.addRow(info)
         tabs.addTab(page(f), T("Vzdálené ovládání"))
 
+        # Cloud a server pro nahrávání
+        f = form()
+        self.sy = parent.sync
+        tx = QLabel(T("Připojte na počítači i v mobilu stejný cloud. Společné pak budou oblíbené a vlastní seznamy, vybrané země, zdroje, naposledy sledované, rozložení Domů, "
+                      "plán nahrávek a seznam nahrávek ze serveru. Všechno je ve složce Databáze/tvwatch."))
+        tx.setObjectName("Hint"); tx.setWordWrap(True); f.addRow(tx)
+        self.only_rec = QCheckBox(T("Sdílet jen nahrávky (oblíbené, seznamy a vzhled zůstanou zvlášť – třeba pro jiného člena rodiny)"))
+        self.only_rec.setChecked(cfg["share_only_rec"]); self.only_rec.toggled.connect(self.sy.set_rec_only)
+        f.addRow(self.only_rec)
+        self.cloud_rows = {}; self.srv0 = cfg["server"]
+        for sid, svc in self.sy.sync.services.items():
+            lab = QLabel(""); btn = QPushButton(""); btn.setAutoDefault(False)
+            btn.clicked.connect(lambda _=False, sid=sid: self.cloud_click(sid))
+            r = QHBoxLayout(); r.addWidget(lab, 1); r.addWidget(btn)
+            f.addRow(svc.title, r); self.cloud_rows[sid] = (lab, btn)
+        self.cloud_cb = QComboBox()
+        for k, t in (("", T("Automaticky (připojený)")), ("pc", "pCloud"), ("od", "OneDrive"), ("off", T("Nesynchronizovat"))):
+            self.cloud_cb.addItem(t, k)
+        self.cloud_cb.setCurrentIndex(max(0, self.cloud_cb.findData(cfg["cloud"])))
+        f.addRow(T("Používat cloud"), self.cloud_cb)
+        self.cloud_state = QLabel(""); self.cloud_state.setObjectName("Hint"); self.cloud_state.setWordWrap(True)
+        self.b_sync = QPushButton(T("Synchronizovat teď")); self.b_sync.setAutoDefault(False); self.b_sync.clicked.connect(lambda: (self.sy.now(), self.refresh_cloud()))
+        r = QHBoxLayout(); r.addWidget(self.cloud_state, 1); r.addWidget(self.b_sync); f.addRow(r)
+        hs = QLabel(T("Server pro nahrávání")); hs.setObjectName("H2"); f.addRow(hs)
+        self.server = QCheckBox(T("Tento počítač je server: nahrává pořady vybrané v mobilu nebo na jiném počítači")); self.server.setChecked(cfg["server"])
+        f.addRow(self.server)
+        self.server_now = QLabel(""); self.server_now.setObjectName("Hint"); self.server_now.setWordWrap(True); f.addRow(self.server_now)
+        self.b_pair = QPushButton(T("Připojit k serveru v síti…")); self.b_pair.setAutoDefault(False); self.b_pair.clicked.connect(self.pair)
+        r = QHBoxLayout(); r.addWidget(self.b_pair); r.addStretch(); f.addRow(r)
+        self.server_days = QSpinBox(); self.server_days.setRange(0, 365); self.server_days.setSuffix(" " + T("dnech")); self.server_days.setSpecialValueText(T("nikdy"))
+        self.server_days.setValue(cfg["server_days"])
+        f.addRow(T("Nahrávku z cloudu smazat po"), self.server_days)
+        ht = QLabel(T("Nahrává se do složky a s parametry ze záložky Nahrávání. TV Watch na serveru musí běžet (stačí v oznamovací oblasti) a počítač se sám neuspí. "
+                      "Do cloudu jde poslat každá nahrávka na serveru, i ta spuštěná ručně, ale jen když si o to řeknete (Nahrávky → Poslat do cloudu). Na stejné síti se přehrává přímo ze serveru; firewall musí povolit port %d (TCP).") % _R.HTTP_PORT)
+        ht.setObjectName("Hint"); ht.setWordWrap(True); f.addRow(ht)
+        self.refresh_cloud()
+        tabs.addTab(page(f), T("Cloud a server"))
+
         # Správa zdrojů – přehled aktivních zdrojů + tlačítko pro úpravy
         f = form()
         from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem
@@ -191,6 +229,59 @@ class SettingsDialog(QDialog):
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         v.addWidget(bb)
 
+    def refresh_cloud(self):
+        s = self.sy
+        for sid, (lab, btn) in self.cloud_rows.items():
+            svc = s.sync.services[sid]
+            wait = s.login_id == sid
+            lab.setText(T("Dokončete přihlášení v prohlížeči…") if wait else T("Připojeno: %s") % (svc.user or T("účet")) if svc.logged() else T("Nepřipojeno"))
+            btn.setText(T("Zrušit") if wait else T("Odpojit") if svc.logged() else T("Připojit…"))
+            btn.setEnabled(wait or not s.login_id)
+        sid, o = s.other_server()
+        self.server_now.setText(T("Server je teď %s. Když ho zapnete tady, roli převezme tento počítač a tam se vypne.") % o["name"] if sid else "")
+        self.server_now.setVisible(bool(sid))
+        self.b_pair.setVisible(not sid and not self.cfg["server"])
+        if self.only_rec.isChecked() != self.cfg["share_only_rec"]:
+            self.only_rec.setChecked(self.cfg["share_only_rec"])
+        if sid and not self.cfg["server"] and self.srv0:
+            self.srv0 = False
+            self.server.setChecked(False)
+        t = s.sync.target()
+        self.b_sync.setEnabled(t is not None and not s.busy)
+        if s.busy:
+            x = T("Synchronizuji…")
+        elif t and s.sync.error:
+            x = "⚠ " + s.sync.error
+        elif t and self.cfg["cloud_synced"]:
+            x = T("Naposledy synchronizováno %s přes %s") % (datetime.fromtimestamp(self.cfg["cloud_synced"]).strftime("%d.%m. %H:%M"), t.title)
+        else:
+            x = s.msg
+        self.cloud_state.setText(x)
+
+    def pair(self):
+        from PyQt6.QtWidgets import QApplication, QInputDialog
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            found = self.sy.sync.discover()
+        finally:
+            QApplication.restoreOverrideCursor()
+        names = ["%s (%s)" % (n, h) for n, h, _p in found]
+        who, ok = QInputDialog.getItem(self, T("Připojit k serveru"), T("Server v síti (nebo napište jeho adresu):"), names or [""], 0, True)
+        if not ok or not who.strip():
+            return
+        host, port = next(((h, p) for n, (_n, h, p) in zip(names, found) if n == who), (who.strip(), 47801))
+        pin, ok = QInputDialog.getText(self, T("Připojit k serveru"), T("PIN ze serveru (Nastavení → Vzdálené ovládání):"))
+        if ok and pin.strip():
+            self.sy.pair(host, port, pin.strip())
+
+    def cloud_click(self, sid):
+        svc = self.sy.sync.services[sid]
+        if svc.logged() and self.sy.login_id != sid:
+            self.sy.logout(sid)
+        else:
+            self.sy.login(sid)
+        self.refresh_cloud()
+
     def pick(self, k):
         self.theme_name = k
         if hasattr(self.parent_win, "pick_theme"):
@@ -238,6 +329,7 @@ class SettingsDialog(QDialog):
         c["close_to_tray"] = self.tray.isChecked(); c["start_minimized"] = self.minim.isChecked()
         c["autoplay_last"] = self.auto.isChecked(); c["auto_reconnect"] = self.recon.isChecked()
         c["hw_decode"] = self.hwdec.isChecked()
+        c["cloud"] = self.cloud_cb.currentData(); c["server"] = self.server.isChecked(); c["server_days"] = self.server_days.value()
         return self.autostart.isChecked()
 
 

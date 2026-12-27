@@ -176,7 +176,7 @@ QPushButton::menu-indicator {{ image: none; width: 0; }}
 #Stage {{ background: {t['stage']}; border-radius: 0; border: none; }}
 #Stage[idle="true"] {{ background: transparent; }}
 QAbstractScrollArea::corner {{ background: transparent; border: none; }}
-#Idle {{ border-radius: 18px; border: 1px solid {t['border']};
+#Idle, #HomeHero {{ border-radius: 18px; border: 1px solid {t['border']};
     background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {t['panel']}, stop:1 {t['card']}); }}
 QFrame#OverlayBar {{ background: transparent; border: none; }}
 QFrame#OverlayBar[fs="true"] {{ background: rgba(14,16,24,240); border: 1px solid rgba(255,255,255,26); border-radius: 24px; }}

@@ -1,6 +1,18 @@
-# TV Watch 5.0
+# TV Watch 6.0
 
 IPTV přehrávač s programem (EPG), nahráváním a plánováním (PyQt6).
+
+## Novinky v 6.0
+- **Domů:** velká karta s kanálem a řady Právě běží, Oblíbené, Večer v televizi, Filmy, Sport, Začíná za chvíli, Naposledy sledované
+  a Nahrávky ze serveru. Tužkou nahoře jde řady přeskládat nebo vypnout.
+- **Synchronizace přes pCloud nebo OneDrive** (složka `Databáze/tvwatch`): oblíbené, seznamy, země, zdroje, naposledy sledované,
+  rozložení Domů a nahrávky jsou společné pro počítače i mobil. Volba „Sdílet jen nahrávky“ je pro další členy rodiny.
+- **Server pro nahrávání:** jeden počítač se v Nastavení → Cloud a server označí jako server. Pořady vybrané v mobilu nebo na jiném
+  počítači nahraje do své složky a s parametry ze svého nastavení. Když vysílání vypadne, naváže dalším souborem.
+- **Přehrání nahrávek:** ve stejné síti přímo ze serveru, jinde z cloudu. Do cloudu se nahrávka pošle, jen když si o to řeknete,
+  a po 14 dnech se odtamtud smaže (jde změnit). Místo, kde jste skončili, si pamatují všechna zařízení.
+
+Zkouška synchronizace a serveru: `python3 tests/test_sync.py [adresa streamu]`
 
 ## Novinky v 5.0
 - **Vzhled jako AudioForge a NewsForge:** levé menu s barevnými dlaždicemi, horní lišta s hledáním, kanály jako karty,
@@ -53,9 +65,9 @@ G program • I statistiky • W mini • T vždy nahoře • Ctrl+↑/↓ hlasi
 
 ## Windows instalátor (NSIS)
 `windows\build-windows.bat` sestaví EXE, přibalí ffmpeg a (je-li nainstalován NSIS, `winget install NSIS.NSIS`)
-vyrobí `installer\TVWatch-5.0-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
+vyrobí `installer\TVWatch-6.0-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
 komponenty (aplikace, ffmpeg, Start menu, plocha, spouštění při přihlášení), složka, odinstalace s dotazem na nastavení.
-Tichá instalace: `TVWatch-5.0-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
+Tichá instalace: `TVWatch-6.0-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
 
 ## Vzdálené ovládání z mobilu
 Nastavení → Vzdálené ovládání: PIN a adresa PC. Mobilní aplikace TV Watch (Android) PC najde v téže Wi-Fi, ovládá přehrávání a umí na PC poslat kanál. Porty: 47801/TCP (API), 47800/UDP (vyhledání). Spojení je nešifrované – jen domácí síť.

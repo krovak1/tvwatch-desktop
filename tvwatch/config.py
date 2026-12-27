@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "5.0"
+VERSION = "6.0"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")
@@ -90,11 +90,14 @@ DEFAULT_CFG = {
     "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 12, "health_timeout": 6, "hw_decode": True,
     "epg_countries": "cz,sk",
     "countries": ["CZ", "SK"], "countries_browsed": [], "advanced_filters": False,
+    "cloud": "", "cloud_synced": 0, "server": False, "server_key": "", "server_since": 0, "share_only_rec": False, "server_days": 14, "home_rows": [],
     "remote_enabled": True, "remote_pin": "", "remote_name": "",
 }
 
 
 class Config:
+    on_save = None          # synchronizace se tu dozví o změně nastavení
+
     def __init__(self):
         self.d = json.loads(json.dumps(DEFAULT_CFG))
         try:
@@ -158,6 +161,8 @@ class Config:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.d, f, ensure_ascii=False, indent=1)
             os.replace(tmp, CFG_FILE)
+            if self.on_save:
+                self.on_save()
         except Exception as e:
             print("Chyba ukládání konfigurace:", e)
 

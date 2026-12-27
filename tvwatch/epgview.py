@@ -368,11 +368,12 @@ class EpgPage(QWidget):
         sl = QHBoxLayout(seg); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(6)
         self.grp = QButtonGroup(self)
         self.mode = "fav"
+        self.tabs = {}
         for key, text in (("fav", T("Oblíbené")), ("all", T("Všechny s programem"))):
             b = QPushButton(text); b.setObjectName("Tab"); b.setCheckable(True); b.setChecked(key == self.mode)
             b.setCursor(Qt.CursorShape.PointingHandCursor); b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(lambda _, k=key: self.set_mode(k))
-            self.grp.addButton(b); sl.addWidget(b)
+            self.grp.addButton(b); sl.addWidget(b); self.tabs[key] = b
         bar.addWidget(seg)
         self.group_cb = QComboBox(); self.group_cb.setMinimumWidth(170)
         self.group_cb.currentIndexChanged.connect(self.reload)
@@ -413,13 +414,15 @@ class EpgPage(QWidget):
         right = QVBoxLayout(); right.setSpacing(8)
         self.b_watch = self.mk(T("Sledovat"), self.watch, "", "Primary")
         self.b_rec = self.mk(T("Nahrát pořad"), self.rec_one)
+        self.b_srv = self.mk(T("Nahrát na serveru"), self.rec_server)
         self.b_series = self.mk(T("Nahrávat všechny epizody"), self.rec_series)
-        for b in (self.b_watch, self.b_rec, self.b_series):
+        for b in (self.b_watch, self.b_rec, self.b_srv, self.b_series):
             right.addWidget(b)
         dl.addLayout(right)
         v.addWidget(self.detail)
         self.msg = QLabel(""); self.msg.setObjectName("Hint")
         v.addWidget(self.msg)
+        self.b_srv.hide()
         self.set_detail(None, None)
 
     def mk(self, text, slot, tip="", name=""):
@@ -438,6 +441,20 @@ class EpgPage(QWidget):
 
     def flag_for(self, ch, p):
         return self.app.prog_flag(ch, p)
+
+    def show_program(self, ch, p=None):
+        """Přijde se z Domů: najde kanál, označí pořad a posune osu na jeho začátek."""
+        self.search.blockSignals(True); self.search.clear(); self.search.blockSignals(False)
+        self.group_cb.blockSignals(True); self.group_cb.setCurrentIndex(0); self.group_cb.blockSignals(False)
+        mode = "fav" if ch["url"] in self.app.cfg["favorites"] else "all"
+        self.tabs[mode].setChecked(True)
+        self.set_mode(mode)
+        p = p or self.app.now_next(ch)[0]
+        self.grid.sel = (ch["url"], p[0]) if p else None
+        self.set_detail(ch, p)
+        self.grid.scroll_to_row(ch["url"])
+        if p and p[0] > time.time():
+            self.grid.scroll_to_time(p[0] - 40 * 60)
 
     def set_mode(self, m):
         self.mode = m
@@ -520,7 +537,7 @@ class EpgPage(QWidget):
     def set_detail(self, ch, p):
         self.cur = (ch, p) if ch else None
         has = ch is not None and p is not None
-        self.b_watch.setEnabled(ch is not None); self.b_rec.setEnabled(has); self.b_series.setEnabled(has)
+        self.b_watch.setEnabled(ch is not None); self.b_rec.setEnabled(has); self.b_srv.setEnabled(has); self.b_series.setEnabled(has)
         if not has:
             self.d_title.setText(T("Vyberte pořad")); self.d_meta.setText(T("Klikněte na pořad v časové ose."))
             self.d_desc.setText("")
@@ -533,7 +550,7 @@ class EpgPage(QWidget):
             ch["name"], day_label(p[0]), a.strftime("%H:%M"), b.strftime("%H:%M"), (p[1] - p[0]) // 60,
             ("  •  " + p[4]) if p[4] else "", ("  •  " + state) if state else ""))
         self.d_desc.setText(p[3] or T("Bez popisu."))
-        self.b_rec.setEnabled(p[1] > now); self.b_series.setEnabled(p[1] > now)
+        self.b_srv.setEnabled(p[1] > now); self.b_rec.setEnabled(p[1] > now); self.b_series.setEnabled(p[1] > now)
 
     def watch(self):
         if self.cur:
@@ -542,6 +559,17 @@ class EpgPage(QWidget):
     def rec_one(self):
         if self.cur and self.cur[1]:
             self.msg.setText(self.app.add_epg_schedule(self.cur[0], self.cur[1]))
+            self.grid.viewport().update()
+
+    def on_sync(self):
+        sid, s = self.app.sync.other_server()
+        self.b_srv.setVisible(bool(sid))
+        if sid:
+            self.b_srv.setToolTip(T("Pořad nahraje počítač „%s“") % s["name"])
+
+    def rec_server(self):
+        if self.cur and self.cur[1]:
+            self.msg.setText(self.app.sync.order(self.cur[0], self.cur[1]))
             self.grid.viewport().update()
 
     def rec_series(self):
