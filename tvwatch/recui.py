@@ -272,7 +272,9 @@ class RecordingsPage(QWidget):
     def __init__(self, app):
         super().__init__()
         self.app = app
-        h = QHBoxLayout(self); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(16)
+        top_v = QVBoxLayout(self); top_v.setContentsMargins(0, 0, 0, 0); top_v.setSpacing(12)
+        t = QLabel(T("Nahrávky")); t.setObjectName("H1"); top_v.addWidget(t)
+        h = QHBoxLayout(); h.setSpacing(20); top_v.addLayout(h, 1)
 
         left = QVBoxLayout(); left.setSpacing(10)
         left.addWidget(self.head(T("Probíhá")))
@@ -290,6 +292,7 @@ class RecordingsPage(QWidget):
         left.addWidget(self.head(T("Pravidla pro série")))
         self.rules = QListWidget(); self.rules.setObjectName("Panel"); self.rules.setMinimumHeight(90)
         left.addWidget(self.rules, 1)
+        left.setContentsMargins(0, 0, 0, 0); self.active_box.setContentsMargins(0, 0, 0, 0)
         lw = QWidget(); lw.setLayout(left); lw.setMaximumWidth(460); lw.setMinimumWidth(380)
         h.addWidget(lw)
 
@@ -313,7 +316,7 @@ class RecordingsPage(QWidget):
         self.cards = {}
 
     def head(self, text):
-        l = QLabel(text); l.setObjectName("Title"); return l
+        l = QLabel(text); l.setObjectName("H2"); return l
 
     def showEvent(self, e):
         super().showEvent(e)

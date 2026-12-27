@@ -8,7 +8,8 @@ from PyQt6.QtGui import QColor, QPainter, QPainterPath, QFont, QPen, QFontMetric
 from PyQt6.QtWidgets import (QAbstractScrollArea, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
                              QLineEdit, QComboBox, QToolTip, QScrollArea, QButtonGroup, QSizePolicy)
 
-from .config import THEMES, ACCENTS
+from .config import THEMES
+from .widgets import paint_tile
 from .i18n import T
 
 HEAD_H = 46
@@ -339,8 +340,7 @@ class EpgGrid(QAbstractScrollArea):
                 s = pm.scaled(30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 p.drawPixmap(QPointF(tile.center().x() - s.width() / 2, tile.center().y() - s.height() / 2), s)
             else:
-                p.setFont(self.f_title); p.setPen(acc)
-                p.drawText(tile, Qt.AlignmentFlag.AlignCenter, (ch["name"][:1] or "?").upper())
+                paint_tile(p, tile, ch["name"], None, t, 10)
             p.setFont(self.f_title); p.setPen(fg)
             p.drawText(QRectF(61, y + 6, LEFT_W - 70, 48), Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
                        ch["name"])
@@ -362,9 +362,10 @@ class EpgPage(QWidget):
         self.cur = None
         v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(12)
 
+        t = QLabel(T("Program")); t.setObjectName("H1"); v.addWidget(t)
         bar = QHBoxLayout(); bar.setSpacing(8)
-        seg = QFrame(); seg.setObjectName("Segment")
-        sl = QHBoxLayout(seg); sl.setContentsMargins(3, 3, 3, 3); sl.setSpacing(2)
+        seg = QWidget()
+        sl = QHBoxLayout(seg); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(6)
         self.grp = QButtonGroup(self)
         self.mode = "fav"
         for key, text in (("fav", T("Oblíbené")), ("all", T("Všechny s programem"))):
@@ -387,7 +388,7 @@ class EpgPage(QWidget):
         self.zin = self.mk("+", lambda: self.grid.set_zoom(self.grid.pxh * 1.25), "Ctrl + kolečko", "IconBox")
         self.zout = self.mk("–", lambda: self.grid.set_zoom(self.grid.pxh / 1.25), "", "IconBox")
         bar.addWidget(self.zout); bar.addWidget(self.zin)
-        self.btn_refresh = self.mk(T("Aktualizovat"), lambda: self.app.refresh_epg(True))
+        self.btn_refresh = self.mk(T("Aktualizovat program"), lambda: self.app.refresh_epg(True))
         bar.addWidget(self.btn_refresh)
         v.addLayout(bar)
 
@@ -401,7 +402,7 @@ class EpgPage(QWidget):
         self.detail = QFrame(); self.detail.setObjectName("Card")
         dl = QHBoxLayout(self.detail); dl.setContentsMargins(18, 14, 18, 14); dl.setSpacing(18)
         left = QVBoxLayout(); left.setSpacing(2)
-        self.d_title = QLabel(T("Vyberte pořad")); self.d_title.setObjectName("Title"); self.d_title.setWordWrap(True)
+        self.d_title = QLabel(T("Vyberte pořad")); self.d_title.setObjectName("H2"); self.d_title.setWordWrap(True)
         self.d_meta = QLabel(""); self.d_meta.setObjectName("Sub")
         self.d_desc = QLabel(""); self.d_desc.setWordWrap(True); self.d_desc.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.d_desc.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

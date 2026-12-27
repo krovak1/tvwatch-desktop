@@ -91,7 +91,7 @@ class SourcesDialog(QDialog):
         self.custom = [dict(c) for c in cfg["sources_custom"]]
         self.enabled = {s["id"]: s["enabled"] for s in S.all_sources(cfg)}
         self.refresh_ids = set()
-        v = QVBoxLayout(self); v.setContentsMargins(18, 16, 18, 14); v.setSpacing(10)
+        v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(10)
         t = QLabel(T("Zdroje kanálů")); t.setObjectName("Title"); v.addWidget(t)
         sub = QLabel(T("Zaškrtnuté zdroje se načtou a sloučí do jednoho seznamu. Při každém spuštění se aktualizují."))
         sub.setObjectName("Sub"); sub.setWordWrap(True); v.addWidget(sub)
@@ -124,7 +124,9 @@ class SourcesDialog(QDialog):
         self.note = QLabel(""); self.note.setObjectName("Hint"); self.note.setWordWrap(True); self.note.setMinimumHeight(34)
         v.addWidget(self.note)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText(T("Použít"))
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText(T("Uložit"))
+        bb.button(QDialogButtonBox.StandardButton.Ok).setObjectName("Primary")
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(T("Zrušit"))
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         v.addWidget(bb)
         self.fill()

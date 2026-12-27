@@ -56,6 +56,9 @@ EN = {
     "Kontrola kanálů %d/%d": "Checking channels %d/%d", "Kontrola dokončena: %d funkčních, %d nefunkčních.": "Check finished: %d working, %d dead.",
     "Nahrávka naplánována: %s": "Recording scheduled: %s", "Série přidána: %s": "Series added: %s",
     "Žádná": "None",
+    "Televize": "TV", "Zdroje": "Sources", "Program": "Guide", "televize a program": "TV and guide", "Hledat kanál": "Search channels",
+    "Retro": "Retro", "Jantar": "Amber", "Neon": "Neon", "Uložit": "Save", "Zrušit": "Cancel", "Nastavení uloženo.": "Settings saved.",
+    "Aktualizovat program": "Refresh guide", "Ukládám nahrávku…": "Saving recording…",
 }
 
 

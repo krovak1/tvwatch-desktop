@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QListWidget, QListWidgetItem, QLineEdit, QComboBox,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QPushButton, QLabel, QMenu, QFrame,
     QFileDialog, QInputDialog, QMessageBox, QButtonGroup, QAbstractItemView, QSystemTrayIcon,
-    QProgressBar, QStackedWidget
+    QProgressBar, QStackedWidget, QAbstractButton
 )
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaMetaData
 from PyQt6.QtMultimediaWidgets import QVideoWidget
@@ -27,8 +27,8 @@ from .config import (APP_ID, APP_NAME, VERSION, IS_WIN, Config, set_autostart, B
                      EPG_DEFAULTS, SRC_CUSTOM, SHOT_DIR, TS_DIR, CACHE_DIR, LOG_FILE, HEALTH_FILE, HOME)
 from .i18n import T, set_lang
 from .style import build_style
-from .icons import icon
-from .widgets import ChannelDelegate, NavButton
+from .icons import icon, tint, render
+from .widgets import ChannelDelegate, NavButton, Elided, HostPage, channel_tile
 from .hub import SourceHub
 from .sourcesui import SourcesDialog, FilterDialog, CountryDialog, sort_options
 from . import sources as S
@@ -66,6 +66,15 @@ def app_icon():
             if os.path.exists(p):
                 return QIcon(p)
     return QIcon()
+
+
+def brand_pixmap(size):
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(here, "tvwatch.svg"), encoding="utf-8") as f:
+            return render(f.read(), size)
+    except OSError:
+        return app_icon().pixmap(size, size)
 
 
 class Rec:
@@ -167,6 +176,7 @@ class Win(QMainWindow):
             self.restoreGeometry(QByteArray.fromHex(self.cfg["geometry"].encode()))
         if self.cfg["always_on_top"]:
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        self.lst.setFocus()
         QTimer.singleShot(100, self.startup_load)
         self.start_probe()
 
@@ -210,25 +220,14 @@ class Win(QMainWindow):
         self.set_btn_icon(b, name, white)
         return b
 
-    def overlay_light(self):
-        """Ovládání videa je světlé u světlých motivů (mimo celou obrazovku)."""
-        return not self.cur_theme().get("dark") and not getattr(self, "_fs_on", False)
-
     def style_overlay(self):
-        t = self.cur_theme()
-        if self.overlay_light():
-            css = ("QFrame#OverlayBar { background: rgba(255,255,255,238); border: 1px solid %(border)s; border-radius: 24px; }"
-                   "QFrame#OverlayBar QLabel { color: %(fg)s; }"
-                   "QFrame#OverlayBar QLabel#LiveTag { color: #dc2626; }"
-                   "QFrame#OverlayBar QPushButton#Icon:hover { background: %(hover)s; }"
-                   "QFrame#OverlayBar QPushButton#RecBtn { background: %(card)s; color: %(fg)s; border: 1px solid %(border)s; }"
-                   "QFrame#OverlayBar QPushButton#RecBtn:hover { border-color: #ef4444; }"
-                   "QFrame#OverlayBar QSlider::groove:horizontal { background: %(border)s; }"
-                   "QFrame#OverlayBar QSlider::handle:horizontal { background: " + self.cur_accent() + "; }") % t
-        else:
-            css = ""
-        self.controls_wrap.setStyleSheet(css)
-        self.video.setStyleSheet("background: #000;" if getattr(self, "_fs_on", False) else "")
+        """V okně je ovládání součástí panelu přehrávače, na celé obrazovce plave tmavé přes video."""
+        fs = bool(getattr(self, "_fs_on", False))
+        for w in (self.controls, self.seek_row):
+            w.setProperty("fs", fs)
+            for x in [w] + w.findChildren(QWidget):
+                x.style().unpolish(x); x.style().polish(x)
+        self.video.setStyleSheet("background: #000;" if fs else "")
 
     def cur_theme(self):
         return THEMES.get(self.cfg["theme"], THEMES["Tmavý"])
@@ -236,16 +235,12 @@ class Win(QMainWindow):
     def cur_accent(self):
         return accent_color(self.cfg["theme"], self.cfg["accent"])
 
-    def cycle_theme(self):
-        i = THEME_ORDER.index(self.cfg["theme"]) if self.cfg["theme"] in THEME_ORDER else 0
-        self.cfg["theme"] = THEME_ORDER[(i + 1) % len(THEME_ORDER)]
-        self.cfg.save()
-        self.apply_theme()
-
     def set_btn_icon(self, b, name, white=False, color=None):
         b.setProperty("_ic", (name, white, color))
         t = self.cur_theme()
-        col = color or (("#ffffff" if not self.overlay_light() else t["fg"]) if white else t["fg"])
+        if b.objectName() == "Play":
+            color = "#ffffff"
+        col = color or ("#ffffff" if white and getattr(self, "_fs_on", False) else tint(name, t))
         b.setIcon(icon(name, col, b.iconSize().width() or 20))
 
     def refresh_icons(self):
@@ -255,16 +250,13 @@ class Win(QMainWindow):
                 self.set_btn_icon(b, *v)
         t = self.cur_theme()
         if getattr(self, "_search_act", None):
-            self._search_act.setIcon(icon("search", t["dim"], 18))
+            self._search_act.setIcon(icon("search", tint("search", t), 18))
         self.delegate.set_theme(t, self.cur_accent())
         self.lst.viewport().update()
         self.page_epg.apply_theme(t, self.cur_accent())
-        for b in getattr(self, "nav_btns", []) + getattr(self, "tool_btns", []):
-            b.restyle()
         self.style_overlay()
-        if hasattr(self, "btn_theme"):
-            self.btn_theme.setIcon(icon({"Tmavý": "sun", "Světlý": "palette", "Mušle": "moon"}.get(self.cfg["theme"], "sun"), t["dim"], 18))
-            self.btn_more_side.setIcon(icon("menu", t["dim"], 20))
+        self.set_np_logo(self.current)
+        self.idle_ic.setPixmap(icon("tv", t["dim"], 72).pixmap(72, 72))
 
     def row_info(self, ch):
         url = ch["url"]
@@ -294,83 +286,110 @@ class Win(QMainWindow):
         box.setFixedWidth(w.maximumWidth() + m[0] + m[2])
         return box
 
+    MARG = (24, 8, 24, 16)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit_controls()
+
+    def fit_controls(self):
+        """V úzkém okně zůstanou jen důležitá tlačítka, nic se nepřekrývá."""
+        if not hasattr(self, "btn_fs"):
+            return
+        w = 9999 if getattr(self, "_fs_on", False) else self.width() - 212 - 376 - 80
+        self.vol_label.setVisible(w > 660)
+        self.live_lbl.setVisible(w > 660 and not self.ts_active)
+        self.btn_shot.setVisible(w > 600); self.btn_recopt.setVisible(w > 600)
+
+    def on_search_text(self, *_):
+        if self.stack.currentIndex() != 0 and self.search.text():
+            self.set_page(0)
+        self._search_timer.start(180)          # až po dopsání, ne při každém písmenu
+
     def build_ui(self):
         root = QWidget(); root.setObjectName("Root")
         self.setCentralWidget(root)
         h = QHBoxLayout(root); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
 
-        # ---------------- levá navigace (jako Strážce / Stahovač)
-        self.nav = QFrame(); self.nav.setObjectName("Sidebar"); self.nav.setFixedWidth(218)
-        nv = QVBoxLayout(self.nav); nv.setContentsMargins(14, 20, 14, 14); nv.setSpacing(2)
-        brand_row = QHBoxLayout(); brand_row.setSpacing(10)
-        logo = QLabel(); logo.setPixmap(app_icon().pixmap(40, 40))
+        # ---------------- levé menu (stejné jako AudioForge a NewsForge)
+        self.nav = QWidget(); self.nav.setObjectName("Sidebar"); self.nav.setFixedWidth(212)
+        self.nav.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        nv = QVBoxLayout(self.nav); nv.setContentsMargins(13, 18, 13, 12); nv.setSpacing(2)
+        brand_row = QHBoxLayout()
+        logo = QLabel(); logo.setPixmap(brand_pixmap(38))
         bt = QVBoxLayout(); bt.setSpacing(0)
         brand = QLabel(APP_NAME); brand.setObjectName("Brand")
-        bsub = QLabel(T("televize na počítači")); bsub.setObjectName("BrandSub")
+        bsub = QLabel(T("televize a program")); bsub.setObjectName("BrandSub")
         bt.addWidget(brand); bt.addWidget(bsub)
-        brand_row.addWidget(logo); brand_row.addLayout(bt, 1)
-        nv.addLayout(brand_row); nv.addSpacing(18)
+        brand_row.addWidget(logo); brand_row.addSpacing(6); brand_row.addLayout(bt, 1)
+        nv.addLayout(brand_row); nv.addSpacing(14)
         self.nav_group = QButtonGroup(self); self.nav_btns = []
-        for i, (txt, ic) in enumerate(((T("Přehrávač"), "tv"), (T("Program"), "guide"), (T("Nahrávky"), "film"))):
-            b = NavButton(txt, ic, self.cur_theme, self.cur_accent)
+        self.rec_label = QLabel(""); self.rec_label.setObjectName("Rec"); self.rec_label.hide()
+        self.rec_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        for i, (txt, ic) in enumerate(((T("Televize"), "tv"), (T("Program"), "guide"), (T("Nahrávky"), "film"),
+                                       (T("Zdroje"), "globe"), (T("Nastavení"), "settings"))):
+            if i == 4:
+                nv.addStretch(); nv.addWidget(self.rec_label); nv.addSpacing(6)
+            b = NavButton(txt, ic)
+            b.setToolTip("%s  (Ctrl+%d)" % (txt, i + 1))
             b.clicked.connect(lambda _, k=i: self.set_page(k))
             self.nav_group.addButton(b); self.nav_btns.append(b); nv.addWidget(b)
         self.nav_btns[0].setChecked(True)
-        nv.addSpacing(14)
-        sec = QLabel(T("NÁSTROJE")); sec.setObjectName("Section"); sec.setContentsMargins(16, 0, 0, 4)
-        nv.addWidget(sec)
-        self.tool_btns = []
-        for txt, ic, fn in ((T("Zdroje a země"), "globe", self.open_sources), (T("Plánované nahrávání"), "clock", self.open_schedule),
-                            (T("Nastavení"), "settings", self.open_settings)):
-            b = NavButton(txt, ic, self.cur_theme, self.cur_accent, checkable=False)
-            b.clicked.connect(lambda _=False, f=fn: f())
-            self.tool_btns.append(b); nv.addWidget(b)
-        nv.addStretch()
-        self.rec_label = QLabel(""); self.rec_label.setObjectName("Rec"); self.rec_label.hide()
-        self.rec_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        nv.addWidget(self.rec_label); nv.addSpacing(8)
-        bot = QHBoxLayout(); bot.setSpacing(2)
-        self.btn_theme = self.mkicon("sun", self.cycle_theme, T("Přepnout motiv (Tmavý / Světlý / Mušle)"), "Icon", size=18)
-        self.btn_more_side = self.mkicon("menu", None, T("Další možnosti"), "Icon", size=20)
-        self.btn_more_side.setMenu(self.build_more_menu())
-        ver = QLabel("v" + VERSION); ver.setObjectName("BrandSub")
-        bot.addWidget(self.btn_theme); bot.addWidget(self.btn_more_side); bot.addStretch(); bot.addWidget(ver)
-        nv.addLayout(bot)
+        ver = QLabel("v" + VERSION); ver.setObjectName("Version")
+        nv.addWidget(ver)
         h.addWidget(self.nav)
+        right = QVBoxLayout(); right.setContentsMargins(0, 0, 0, 0); right.setSpacing(0)
+        h.addLayout(right, 1)
 
-        # ---------------- panel s kanály (karta)
-        self.sidebar = QFrame(); self.sidebar.setObjectName("ChanPanel"); self.sidebar.setFixedWidth(352)
-        s = QVBoxLayout(self.sidebar); s.setContentsMargins(12, 12, 8, 10); s.setSpacing(10)
+        # ---------------- horní lišta: hledání, stav, nástroje
+        self.headbar = QWidget()
+        hv = QVBoxLayout(self.headbar); hv.setContentsMargins(24, 14, 24, 4); hv.setSpacing(6)
         row = QHBoxLayout(); row.setSpacing(8)
-        self.btn_sources = self.mkbtn("", self.open_countries, T("Vyberte země, jejichž kanály chcete vidět"))
-        self.btn_sources.setIconSize(QSize(17, 17)); self.set_btn_icon(self.btn_sources, "layers")
-        self.btn_sources.setStyleSheet("QPushButton { padding: 8px 8px; text-align: left; }")
-        self.btn_update = self.mkicon("refresh", self.update_sources, T("Aktualizovat zdroje a zkontrolovat funkčnost kanálů"), "IconBox")
-        self.btn_filter = self.mkbtn("", self.open_filters, T("Podrobné filtry"))
-        self.btn_filter.setIconSize(QSize(17, 17)); self.set_btn_icon(self.btn_filter, "filter")
-        self.btn_sort = self.mkicon("sort", self.sort_menu, T("Řazení kanálů"), "IconBox", size=18)
-        row.addWidget(self.btn_sources, 1); row.addWidget(self.btn_update); row.addWidget(self.btn_sort); row.addWidget(self.btn_filter)
-        s.addLayout(row)
-
         self.search = QLineEdit(); self.search.setObjectName("Search")
         self._search_act = self.search.addAction(icon("search", "#8b93a7", 18), QLineEdit.ActionPosition.LeadingPosition)
-        self.search.setPlaceholderText(T("Hledat kanál…  (Ctrl+F)"))
-        self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(lambda *_: self._search_timer.start(180))   # až po dopsání, ne při každém písmenu
-        s.addWidget(self.search)
+        self.search.setPlaceholderText(T("Hledat kanál"))
+        self.search.setToolTip("Ctrl+F")
+        self.search.setClearButtonEnabled(True); self.search.setFixedWidth(340); self.search.setMinimumHeight(36)
+        self.search.textChanged.connect(self.on_search_text)
+        row.addWidget(self.search)
+        self.status = Elided(T("Připraveno")); self.status.setObjectName("Muted")
+        row.addSpacing(8); row.addWidget(self.status, 1)
+        self.btn_sources = self.mkbtn("", self.open_countries, T("Vyberte země, jejichž kanály chcete vidět"))
+        self.btn_sources.setIconSize(QSize(18, 18)); self.set_btn_icon(self.btn_sources, "globe")
+        self.btn_filter = self.mkbtn("", self.open_filters, T("Podrobné filtry"))
+        self.btn_filter.setIconSize(QSize(18, 18)); self.set_btn_icon(self.btn_filter, "filter")
+        self.btn_sort = self.mkicon("sort", self.sort_menu, T("Řazení kanálů"), "IconBox", size=21)
+        self.btn_update = self.mkicon("refresh", self.update_sources, T("Aktualizovat zdroje a zkontrolovat funkčnost kanálů"), "IconBox", size=21)
+        self.head_tools = [self.btn_sources, self.btn_filter, self.btn_sort]
+        for b in self.head_tools + [self.btn_update]:
+            row.addWidget(b)
+        hv.addLayout(row)
+        self.upd_bar = QProgressBar(); self.upd_bar.setTextVisible(False); self.upd_bar.setFixedHeight(3)
+        sp = self.upd_bar.sizePolicy(); sp.setRetainSizeWhenHidden(True); self.upd_bar.setSizePolicy(sp); self.upd_bar.hide()
+        hv.addWidget(self.upd_bar)
+        right.addWidget(self.headbar)
+        h = QHBoxLayout(); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
+        right.addLayout(h, 1)
 
-        seg = QFrame(); seg.setObjectName("Segment")
-        tabs = QHBoxLayout(seg); tabs.setSpacing(2); tabs.setContentsMargins(3, 3, 3, 3)
+        # ---------------- kanály
+        self.sidebar = QWidget(); self.sidebar.setFixedWidth(352)
+        s = QVBoxLayout(self.sidebar); s.setContentsMargins(0, 0, 0, 0); s.setSpacing(9)
+        row = QHBoxLayout()
+        t1 = QLabel(T("Televize")); t1.setObjectName("H1"); row.addWidget(t1); row.addStretch()
+        self.count = QLabel(""); self.count.setObjectName("Muted"); row.addWidget(self.count)
+        s.addLayout(row)
+        tabs = QHBoxLayout(); tabs.setSpacing(6)
         self.tab_group = QButtonGroup(self)
         for key, text in (("all", T("Všechny")), ("fav", self.clean(T("★ Oblíbené"))), ("lists", T("Seznamy")), ("recent", self.clean(T("🕘 Nedávné")))):
             b = self.mkbtn(text, None, "", "Tab", True)
             b.setChecked(key == "all")
             b.clicked.connect(lambda _, k=key: self.set_tab(k))
-            self.tab_group.addButton(b); tabs.addWidget(b, 1)
-        s.addWidget(seg)
+            self.tab_group.addButton(b); tabs.addWidget(b)
+        tabs.addStretch()
+        s.addLayout(tabs)
 
         self.list_row = QWidget()
-        lr = QHBoxLayout(self.list_row); lr.setContentsMargins(0, 0, 0, 0); lr.setSpacing(8)
+        lr = QHBoxLayout(self.list_row); lr.setContentsMargins(0, 0, 0, 0); lr.setSpacing(4)
         self.list_cb = QComboBox(); self.list_cb.currentIndexChanged.connect(self.on_list_changed)
         self.list_menu_btn = self.mkicon("more", None, T("Správa seznamů"), "IconBox")
         lm = QMenu(self)
@@ -388,12 +407,13 @@ class Win(QMainWindow):
         self.group_cb = QComboBox(); self.group_cb.currentIndexChanged.connect(self.refilter)
         s.addWidget(self.group_cb)
 
-        self.lst = QListWidget()
+        self.lst = QListWidget(); self.lst.setObjectName("Channels")
         self.lst.setIconSize(QSize(38, 38))
         self.delegate = ChannelDelegate(self.row_info, self.lst)
         self.lst.setItemDelegate(self.delegate)
         self.lst.setMouseTracking(True)
         self.lst.setUniformItemSizes(True)
+        self.lst.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.lst.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.lst.itemClicked.connect(self.on_item_clicked)
         self.lst.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -401,15 +421,12 @@ class Win(QMainWindow):
         self.lst.model().rowsMoved.connect(self.on_rows_moved)
         s.addWidget(self.lst, 1)
         self.upd_label = QLabel(""); self.upd_label.setObjectName("Hint"); self.upd_label.hide()
-        self.upd_bar = QProgressBar(); self.upd_bar.setTextVisible(False); self.upd_bar.setFixedHeight(4); self.upd_bar.hide()
-        s.addWidget(self.upd_label); s.addWidget(self.upd_bar)
-        self.count = QLabel(""); self.count.setObjectName("Hint")
-        s.addWidget(self.count)
-        self.sidebar_box = self._framed(self.sidebar, (14, 14, 0, 14)); h.addWidget(self.sidebar_box)
+        s.addWidget(self.upd_label)
+        self.sidebar_box = self._framed(self.sidebar, (24, 6, 0, 16)); h.addWidget(self.sidebar_box)
 
         # ---------------- hlavní oblast
         self.main = QWidget()
-        self.mainv = QVBoxLayout(self.main); self.mainv.setContentsMargins(18, 16, 20, 16); self.mainv.setSpacing(12)
+        self.mainv = QVBoxLayout(self.main); self.mainv.setContentsMargins(*self.MARG); self.mainv.setSpacing(8)
 
         self.stack = QStackedWidget()
         self.mainv.addWidget(self.stack, 1)
@@ -418,26 +435,7 @@ class Win(QMainWindow):
         self.page_player = QWidget()
         pv = QVBoxLayout(self.page_player); pv.setContentsMargins(0, 0, 0, 0); pv.setSpacing(12)
         self.pv = pv
-        self.topbar = QWidget()
-        tl = QVBoxLayout(self.topbar); tl.setContentsMargins(2, 0, 2, 0); tl.setSpacing(4)
-        t = QHBoxLayout()
-        self.np_logo = QLabel(); self.np_logo.setObjectName("LogoTile"); self.np_logo.setFixedSize(46, 46)
-        self.np_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        t.addWidget(self.np_logo)
-        tv = QVBoxLayout(); tv.setSpacing(0)
-        self.np_title = QLabel(T("Vyberte kanál")); self.np_title.setObjectName("Title")
-        self.np_sub = QLabel(T("Klikněte na kanál v seznamu vlevo")); self.np_sub.setObjectName("Sub")
-        tv.addWidget(self.np_title); tv.addWidget(self.np_sub)
-        t.addLayout(tv, 1)
-        tl.addLayout(t)
-        self.epg_label = QLabel(""); self.epg_label.setObjectName("Sub")
-        tl.addWidget(self.epg_label)
-        self.epg_bar = QProgressBar(); self.epg_bar.setRange(0, 1000); self.epg_bar.setTextVisible(False)
-        self.epg_bar.setFixedHeight(4); self.epg_bar.hide()
-        tl.addWidget(self.epg_bar)
-        pv.addWidget(self.topbar)
-
-        self.stage = QFrame(); self.stage.setObjectName("Stage")
+        self.stage = QFrame(); self.stage.setObjectName("Stage"); self.stage.setProperty("idle", True)
         self.stage_grid = QGridLayout(self.stage); self.stage_grid.setContentsMargins(0, 0, 0, 0)
         self.video = QVideoWidget()
         self.video.setMouseTracking(True)
@@ -445,8 +443,38 @@ class Win(QMainWindow):
         self.player.setVideoOutput(self.video)
         self.video.videoSink().videoFrameChanged.connect(self.on_frame)
         self.stage_grid.addWidget(self.video, 0, 0)
+        # než se něco pustí: karta místo černé plochy
+        self.idle = QFrame(); self.idle.setObjectName("Idle")
+        iv = QVBoxLayout(self.idle); iv.setSpacing(8); iv.addStretch()
+        self.idle_ic = QLabel(); self.idle_ic.setAlignment(Qt.AlignmentFlag.AlignCenter); iv.addWidget(self.idle_ic)
+        for txt, ob in ((T("Vyberte kanál"), "H2"), (T("Klikněte na kanál v seznamu vlevo"), "Muted")):
+            l = QLabel(txt); l.setObjectName(ob); l.setAlignment(Qt.AlignmentFlag.AlignCenter); iv.addWidget(l)
+        iv.addStretch()
+        self.stage_grid.addWidget(self.idle, 0, 0); self.video.hide()
         self.fs_title = QLabel(""); self.fs_title.setObjectName("FsTitle"); self.fs_title.hide()
         self.stage_grid.addWidget(self.fs_title, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+
+        # panel přehrávače: co běží a ovládání
+        self.deck = QFrame(); self.deck.setObjectName("Deck")
+        self.deckv = QVBoxLayout(self.deck); self.deckv.setContentsMargins(16, 14, 16, 10); self.deckv.setSpacing(8)
+        self.topbar = QWidget()
+        t = QHBoxLayout(self.topbar); t.setContentsMargins(0, 0, 0, 0); t.setSpacing(14)
+        self.np_logo = QLabel(); self.np_logo.setFixedSize(62, 62)
+        self.np_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t.addWidget(self.np_logo)
+        tv = QVBoxLayout(); tv.setSpacing(3)
+        n = QHBoxLayout()
+        self.np_title = QLabel(T("Vyberte kanál")); self.np_title.setObjectName("Name")
+        self.np_sub = QLabel(""); self.np_sub.setObjectName("Muted")
+        n.addWidget(self.np_title); n.addSpacing(6); n.addWidget(self.np_sub); n.addStretch()
+        tv.addLayout(n)
+        self.epg_label = Elided(""); self.epg_label.setObjectName("Sub")
+        tv.addWidget(self.epg_label)
+        self.epg_bar = QProgressBar(); self.epg_bar.setRange(0, 1000); self.epg_bar.setTextVisible(False)
+        self.epg_bar.setFixedHeight(5); self.epg_bar.hide()
+        tv.addWidget(self.epg_bar)
+        t.addLayout(tv, 1)
+        self.deckv.addWidget(self.topbar)
 
         # ovládání jako překryv přes video
         self.controls_wrap = QWidget(); self.controls_wrap.setObjectName("OverlayWrap")
@@ -465,9 +493,10 @@ class Win(QMainWindow):
         cwl.addWidget(self.seek_row)
 
         self.controls = QFrame(); self.controls.setObjectName("OverlayBar")
-        c = QHBoxLayout(self.controls); c.setContentsMargins(14, 10, 14, 10); c.setSpacing(4)
+        c = QHBoxLayout(self.controls); c.setContentsMargins(0, 0, 0, 0); c.setSpacing(4)
+        self.controls_l = c
         self.btn_prev = self.mkicon("prev", self.prev_channel, T("Předchozí kanál (P)"), "Icon", True)
-        self.btn_play = self.mkicon("pause", self.toggle_play, T("Přehrát / pauza (mezerník)"), "Play", True, 22)
+        self.btn_play = self.mkicon("play", self.toggle_play, T("Přehrát / pauza (mezerník)"), "Play", True, 22)
         self.btn_next = self.mkicon("next", self.next_channel, T("Další kanál (N)"), "Icon", True)
         c.addWidget(self.btn_prev); c.addWidget(self.btn_play); c.addWidget(self.btn_next)
         c.addSpacing(8)
@@ -495,7 +524,8 @@ class Win(QMainWindow):
             c.addWidget(b)
         cwl.addWidget(self.controls)
         pv.addWidget(self.stage, 1)
-        pv.addWidget(self.controls_wrap)
+        self.deckv.addWidget(self.controls_wrap)
+        pv.addWidget(self.deck)
         self.stack.addWidget(self.page_player)
 
         # ---- stránka 1: program, stránka 2: nahrávky
@@ -504,12 +534,14 @@ class Win(QMainWindow):
         self.stack.addWidget(self.page_epg)
         self.page_rec = RecordingsPage(self)
         self.stack.addWidget(self.page_rec)
-
-        self.status = QLabel(T("Připraveno")); self.status.setObjectName("Sub"); self.status.setWordWrap(True)
-        self.mainv.addWidget(self.status)
+        # ---- stránka 3: zdroje, stránka 4: nastavení
+        self.page_src = HostPage(lambda: SourcesDialog(self.hub, self.cfg, self), self.after_sources, lambda: self.set_page(0))
+        self.page_set = HostPage(lambda: SettingsDialog(self.cfg, self.modes, self), self.after_settings, lambda: self.set_page(0))
+        self.stack.addWidget(self.page_src); self.stack.addWidget(self.page_set)
         self.stats_label = QLabel(""); self.stats_label.setObjectName("Hint"); self.stats_label.hide()
         self.mainv.addWidget(self.stats_label)
         h.addWidget(self.main, 1)
+        self.set_np_logo(None)
         self.update_mute_icon()
         self.update_overlay_state()
         self.update_source_buttons()
@@ -567,7 +599,7 @@ class Win(QMainWindow):
             except Exception:
                 log.exception("shortcut %s", key)
         sc("F", self.toggle_fs); sc("F11", self.toggle_fs); sc("Esc", self.exit_special)
-        sc("Space", self.toggle_play); sc("M", self.toggle_mute)
+        sc("Space", self.key_space); sc("M", self.toggle_mute)
         sc("N", self.next_channel); sc("P", self.prev_channel)
         sc("S", self.screenshot); sc("Ctrl+R", self.toggle_recording)
         sc("Ctrl+D", self.toggle_current_fav); sc("Ctrl+F", lambda: self.search.setFocus())
@@ -579,6 +611,16 @@ class Win(QMainWindow):
         sc(Qt.Key.Key_MediaTogglePlayPause, self.toggle_play); sc(Qt.Key.Key_MediaPlay, self.toggle_play)
         sc(Qt.Key.Key_MediaNext, self.next_channel); sc(Qt.Key.Key_MediaPrevious, self.prev_channel)
         sc(Qt.Key.Key_VolumeMute, self.toggle_mute)
+
+        for i in range(5):
+            sc("Ctrl+%d" % (i + 1), lambda k=i: self.set_page(k))
+
+    def key_space(self):
+        w = QApplication.focusWidget()
+        if self.stack.currentIndex() != 0 and isinstance(w, QAbstractButton):
+            w.click()                  # v nastavení mezerník zaškrtává
+        else:
+            self.toggle_play()
 
     def setup_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -695,16 +737,19 @@ class Win(QMainWindow):
             self.hub.refresh(ids)
 
     def open_sources(self):
-        d = SourcesDialog(self.hub, self.cfg, self)
-        if d.exec():
-            self.hub.load_cache()
-            self.update_source_buttons()
-            ids = d.refresh_ids & {s["id"] for s in self.hub.enabled()}
-            self.apply_sources()
-            if ids:
-                self._health_after = self.cfg["health_mode"] != "off"
-                self.upd_label.show(); self.upd_bar.show(); self.upd_bar.setRange(0, 0)
-                self.hub.refresh(ids)
+        self.set_page(3)
+
+    def after_sources(self, d, changed):
+        if not changed and not d.refresh_ids:
+            return
+        self.hub.load_cache()
+        self.update_source_buttons()
+        ids = d.refresh_ids & {s["id"] for s in self.hub.enabled()}
+        self.apply_sources()
+        if ids:
+            self._health_after = self.cfg["health_mode"] != "off"
+            self.upd_label.show(); self.upd_bar.show(); self.upd_bar.setRange(0, 0)
+            self.hub.refresh(ids)
 
     def open_filters(self):
         d = FilterDialog(self, self)
@@ -1248,12 +1293,12 @@ class Win(QMainWindow):
         if pm.isNull():
             return
         self._logo_cache[url] = pm
-        self._icon_cache[url] = QIcon(pm.scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self._icon_cache[url] = QIcon(pm)
         self._logo_pending.add(url)
         if not self._logo_timer.isActive():
             self._logo_timer.start(300)  # ikony do seznamu se doplní najednou, jedním průchodem
         if self.current and self.current.get("logo") == url:
-            self.np_logo.setPixmap(pm.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            self.set_np_logo(self.current)
         if self.stack.currentIndex() == 1:
             self.page_epg.grid.viewport().update()
 
@@ -1265,6 +1310,9 @@ class Win(QMainWindow):
         if pm is None:
             self.logos.request(url)
         return pm
+
+    def set_np_logo(self, ch):
+        self.np_logo.setPixmap(channel_tile(ch, self.logo_pixmap(ch) if ch else None, 62, self.cur_theme()))
 
     def prog_flag(self, ch, p):
         for r in self.recs:
@@ -1280,6 +1328,8 @@ class Win(QMainWindow):
             self.play_channel(it.data(UR))
 
     def play_selected(self):
+        if self.stack.currentIndex() != 0:
+            return
         it = self.lst.currentItem()
         if it:
             self.on_item_clicked(it)
@@ -1311,11 +1361,11 @@ class Win(QMainWindow):
         self.open_url(self.urls[0])
         self.np_title.setText(ch["name"])
         self.np_sub.setText(self.grp(ch))
-        self.np_logo.clear()
-        if ch.get("logo"):
-            pm = self.logo_pixmap(ch)
-            if pm is not None:
-                self.np_logo.setPixmap(pm.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.set_np_logo(ch)
+        if self.idle.isVisibleTo(self.stage):
+            self.idle.hide(); self.video.show()
+            self.stage.setProperty("idle", False)
+            self.stage.style().unpolish(self.stage); self.stage.style().polish(self.stage)
         rec = [c for c in self.cfg["recent"] if c["url"] != ch["url"]]
         keep = {k: ch.get(k) for k in ("name", "url", "group", "logo", "tvg_id", "alts", "country")}
         self.cfg["recent"] = [keep] + rec[:29]
@@ -1978,19 +2028,27 @@ class Win(QMainWindow):
             r.ev.set()
 
     def open_settings(self):
-        old_lang = self.cfg["lang"]
-        d = SettingsDialog(self.cfg, self.modes, self)
-        if d.exec():
-            autostart = d.apply()
-            set_autostart(autostart)
-            self.cfg.save()
-            self.apply_remote()
-            self.apply_theme()
-            self.start_probe()
-            self.rebuild_channels(); self.refilter()
-            self.refresh_epg(True)
-            if self.cfg["lang"] != old_lang:
-                QMessageBox.information(self, APP_NAME, T("Jazyk se změní po restartu aplikace."))
+        self.set_page(4)
+
+    def pick_theme(self, theme=None, accent=None):
+        """Motiv z Nastavení se ukáže hned."""
+        if theme:
+            self.cfg["theme"] = theme
+        if accent:
+            self.cfg["accent"] = accent
+        self.cfg.save()
+        self.apply_theme()
+
+    def after_settings(self, d, changed):
+        if not changed:
+            return
+        self.apply_remote()
+        self.start_probe()
+        self.rebuild_channels(); self.refilter()
+        self.refresh_epg()
+        self.set_status(T("Nastavení uloženo."))
+        if d.lang0 != self.cfg["lang"]:
+            QMessageBox.information(self, APP_NAME, T("Jazyk se změní po restartu aplikace."))
 
     def open_recordings(self):
         self.set_page(2)
@@ -2036,16 +2094,18 @@ class Win(QMainWindow):
     # ------------------------------------------------------------ fullscreen / mini
     def set_fullscreen(self, on):
         self._fs_on = on
+        self.fit_controls()
         if on:
             self._prev_page = self.stack.currentIndex()
             self.stack.setCurrentIndex(0)
-        for w in (self.sidebar_box, self.nav, self.topbar, self.status, self.stats_label):
+        for w in (self.sidebar_box, self.nav, self.headbar, self.deck, self.stats_label):
             w.setVisible(not on and (w is not self.stats_label or self.act_stats.isChecked()))
         if on:
             self.mainv.setContentsMargins(0, 0, 0, 0)
             self.mainv.setSpacing(0)
             self.stage.setObjectName("StageFs"); self.stage.setStyleSheet("QFrame#StageFs { background: #000; }")
-            self.pv.removeWidget(self.controls_wrap)
+            self.deckv.removeWidget(self.controls_wrap)
+            self.controls_l.setContentsMargins(14, 10, 14, 10)
             self.stage_grid.addWidget(self.controls_wrap, 0, 0, Qt.AlignmentFlag.AlignBottom)
             self.cwl.setContentsMargins(40, 0, 40, 32)
             self.controls_wrap.raise_()
@@ -2054,9 +2114,10 @@ class Win(QMainWindow):
         else:
             self.stage.setObjectName("Stage"); self.stage.setStyleSheet("")
             self.stage_grid.removeWidget(self.controls_wrap)
-            self.pv.addWidget(self.controls_wrap)
+            self.deckv.addWidget(self.controls_wrap)
+            self.controls_l.setContentsMargins(0, 0, 0, 0)
             self.cwl.setContentsMargins(0, 0, 0, 0)
-            self.mainv.setContentsMargins(18, 16, 20, 16); self.mainv.setSpacing(12)
+            self.mainv.setContentsMargins(*self.MARG); self.mainv.setSpacing(8)
             self.video.unsetCursor()
             self.showNormal()
             self.set_page(self._prev_page)
@@ -2078,7 +2139,7 @@ class Win(QMainWindow):
             self._mini_page = self.stack.currentIndex()
             self.stack.setCurrentIndex(0)
             self.mini = True
-            for w in (self.sidebar_box, self.nav, self.topbar, self.status, self.stats_label):
+            for w in (self.sidebar_box, self.nav, self.headbar, self.deck, self.stats_label):
                 w.hide()
             self.mainv.setContentsMargins(0, 0, 0, 0); self.mainv.setSpacing(0)
             self.controls_wrap.hide()
@@ -2091,10 +2152,10 @@ class Win(QMainWindow):
             if not self.cfg["always_on_top"]:
                 flags &= ~Qt.WindowType.WindowStaysOnTopHint
             self.setWindowFlags(flags)
-            for w in (self.sidebar_box, self.nav, self.topbar, self.status):
+            for w in (self.sidebar_box, self.nav, self.headbar, self.deck):
                 w.show()
             self.stats_label.setVisible(self.act_stats.isChecked())
-            self.mainv.setContentsMargins(18, 16, 20, 16); self.mainv.setSpacing(12)
+            self.mainv.setContentsMargins(*self.MARG); self.mainv.setSpacing(8)
             self.setMinimumSize(1240, 700)
             self.show()
             if self._normal_geo:
@@ -2116,9 +2177,18 @@ class Win(QMainWindow):
         self.rec_label.setVisible(bool(t))
 
     def set_page(self, i):
+        cur = self.stack.currentWidget()
+        if isinstance(cur, HostPage) and self.stack.currentIndex() != i:
+            cur.leave()                            # změny se při odchodu ze stránky samy uloží
+        nxt = self.stack.widget(i)
+        if isinstance(nxt, HostPage):
+            nxt.open()
         self.stack.setCurrentIndex(i)
+        nxt.setFocus()
         if not (self.isFullScreen() or self.mini):
-            self.sidebar_box.setVisible(i == 0)       # seznam kanálů jen u přehrávače, Program a Nahrávky mají celou šířku
+            self.sidebar_box.setVisible(i == 0)       # seznam kanálů jen u přehrávače, ostatní stránky mají celou šířku
+        for b in self.head_tools:
+            b.setVisible(i == 0)
         for k, b in enumerate(self.nav_btns):
             b.setChecked(k == i)
         if i == 2:
@@ -2130,7 +2200,7 @@ class Win(QMainWindow):
         self.set_page(0)
 
     def update_overlay_state(self):
-        self.live_lbl.setVisible(not self.ts_active)
+        self.fit_controls()
 
     def show_overlay(self, on):
         if self.stack.currentIndex() != 0:

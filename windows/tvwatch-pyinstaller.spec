@@ -5,7 +5,7 @@ a = Analysis(
     ['run.py'],
     pathex=[],
     binaries=[],
-    datas=[('tvwatch.png', '.'), ('tvwatch.ico', '.')],
+    datas=[('tvwatch/tvwatch.svg', 'tvwatch'), ('tvwatch.png', '.'), ('tvwatch.ico', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

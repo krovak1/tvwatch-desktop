@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "4.1"
+VERSION = "5.0"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")
@@ -41,7 +41,7 @@ EPG_DEFAULTS = [
 ]
 SRC_CUSTOM = "⊕ "
 
-# Motivy sdílí všechny aplikace (Stahovač, Strážce, Čistič): tmavý, světlý a perleťová „Mušle“.
+# Motivy jsou stejné jako v AudioForge a NewsForge.
 ACCENTS = {"Podle motivu": "", "Tyrkysová": "#14b8a6", "Modrá": "#3b82f6", "Fialová": "#8b5cf6",
            "Zelená": "#10b981", "Oranžová": "#f59e0b", "Růžová": "#ec4899", "Červená": "#ef4444"}
 THEMES = {
@@ -55,8 +55,17 @@ THEMES = {
                   fg="#1c1e35", dim="#6a6782", hover="#e8e3f2", seg="#ebe7f4", sel="#e1ddf3",
                   accent="#3d4a8f", accent2="#7b5aa6", ok="#17876a", warn="#c07812", danger="#c0334f",
                   dark="", nacre="1"),
+    "Retro": dict(bg="#1d1d2b", side="#232334", panel="#29293d", card="#323249", border="#45455f",
+                  fg="#e6e6ef", dim="#9c9cb6", hover="#3b3b56", seg="#232334", sel="#1f4a2b",
+                  accent="#2ee62e", accent2="#c9a63a", ok="#2ee62e", warn="#e6b422", danger="#ef4444", dark="1"),
+    "Jantar": dict(bg="#12100c", side="#17140f", panel="#1f1b14", card="#28231a", border="#3a3224",
+                   fg="#f3ead9", dim="#a89a80", hover="#332c20", seg="#17140f", sel="#46320e",
+                   accent="#f59e0b", accent2="#ea580c", ok="#84cc16", warn="#f59e0b", danger="#ef4444", dark="1"),
+    "Neon": dict(bg="#0e0a18", side="#130d21", panel="#1a122c", card="#221839", border="#33254f",
+                 fg="#f1ebff", dim="#9d8fc0", hover="#2d2049", seg="#130d21", sel="#471e49",
+                 accent="#ec4899", accent2="#8b5cf6", ok="#22d3ee", warn="#fbbf24", danger="#f43f5e", dark="1"),
 }
-THEME_ORDER = ["Tmavý", "Světlý", "Mušle"]
+THEME_ORDER = list(THEMES)
 
 
 def accent_color(theme, accent):

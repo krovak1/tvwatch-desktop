@@ -15,7 +15,7 @@ Unicode true
   !error "Chybi ${BASE}dist\TVWatch\TVWatch.exe - nejdriv sestavte program: windows\build-windows.bat (PyInstaller), pak teprve instalator."
 !endif
 !define APP_NAME     "TV Watch"
-!define APP_VERSION  "4.1"
+!define APP_VERSION  "5.0"
 !define APP_EXE      "TVWatch.exe"
 !define APP_KEY      "TVWatch"
 !define COMPANY      "Marek Chromý"

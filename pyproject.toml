@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tvwatch"
-version = "4.1"
+version = "5.0"
 description = "IPTV prehravac s EPG, nahravanim a planovanim (PyQt6)"
 requires-python = ">=3.9"
 dependencies = ["PyQt6"]
@@ -14,3 +14,6 @@ tvwatch = "tvwatch.app:main"
 
 [tool.setuptools]
 packages = ["tvwatch"]
+
+[tool.setuptools.package-data]
+tvwatch = ["*.svg"]

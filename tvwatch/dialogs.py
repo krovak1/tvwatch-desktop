@@ -22,16 +22,19 @@ class SettingsDialog(QDialog):
         self.setWindowTitle(T("Nastavení") + " – TV Watch " + VERSION)
         self.cfg = cfg
         self.resize(760, 680)
-        v = QVBoxLayout(self); v.setContentsMargins(18, 16, 18, 16)
+        self.lang0 = cfg["lang"]; self.auto0 = autostart_enabled(); self.parent_win = parent
+        v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(8)
+        head = QLabel(T("Nastavení")); head.setObjectName("H1"); v.addWidget(head)
         tabs = QTabWidget(); v.addWidget(tabs, 1)
 
         def page(widget_form):
-            w = QWidget(); w.setLayout(widget_form)
+            c = QFrame(); c.setObjectName("Card"); c.setLayout(widget_form); c.setMaximumWidth(980)
+            w = QWidget(); wl = QVBoxLayout(w); wl.setContentsMargins(0, 10, 8, 10); wl.addWidget(c); wl.addStretch()
             sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.Shape.NoFrame); sa.setWidget(w)
             return sa
 
         def form():
-            f = QFormLayout(); f.setSpacing(12); f.setContentsMargins(14, 14, 14, 14)
+            f = QFormLayout(); f.setSpacing(12); f.setContentsMargins(20, 16, 20, 16)
             f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             return f
 
@@ -39,12 +42,18 @@ class SettingsDialog(QDialog):
         f = form()
         self.lang = QComboBox(); self.lang.addItem("Čeština", "cs"); self.lang.addItem("English", "en")
         self.lang.setCurrentIndex(0 if cfg["lang"] == "cs" else 1)
-        self.theme = QComboBox()
+        self.theme_name = cfg["theme"]
+        chips = QHBoxLayout(); chips.setSpacing(8)
+        self.theme_btns = {}
         for k in THEMES:
-            self.theme.addItem(T(k), k)
-        self.theme.setCurrentIndex(max(self.theme.findData(cfg["theme"]), 0))
+            b = QPushButton(T(k)); b.setObjectName("Chip"); b.setCheckable(True); b.setAutoExclusive(True); b.setAutoDefault(False)
+            b.setChecked(k == cfg["theme"])
+            b.clicked.connect(lambda _=False, k=k: self.pick(k))
+            self.theme_btns[k] = b; chips.addWidget(b)
+        chips.addStretch()
         self.accent = QComboBox(); self.accent.addItems(list(ACCENTS)); self.accent.setCurrentText(cfg["accent"])
-        f.addRow(T("Jazyk (po restartu)"), self.lang); f.addRow(T("Motiv"), self.theme); f.addRow(T("Akcentní barva"), self.accent)
+        self.accent.textActivated.connect(lambda a: parent.pick_theme(accent=a) if hasattr(parent, "pick_theme") else None)
+        f.addRow(T("Jazyk (po restartu)"), self.lang); f.addRow(T("Motiv"), chips); f.addRow(T("Akcentní barva"), self.accent)
         tabs.addTab(page(f), T("Vzhled"))
 
         # Přehrávání
@@ -82,7 +91,7 @@ class SettingsDialog(QDialog):
         f.addRow(T("Minimum volného místa"), self.minfree)
         f.addRow(T("Nahrávat o N min dříve (EPG)"), self.pad_b)
         f.addRow(T("Nahrávat o N min déle (EPG)"), self.pad_a)
-        hdr = QLabel(T("Výchozí parametry nahrávání")); hdr.setObjectName("Title")
+        hdr = QLabel(T("Výchozí parametry nahrávání")); hdr.setObjectName("H2")
         f.addRow(hdr)
         self.rec = RecOptionsWidget(cfg, modes)
         f.addRow(self.rec)
@@ -177,8 +186,22 @@ class SettingsDialog(QDialog):
         tabs.addTab(page(f), T("Systém"))
 
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText(T("Uložit")); bb.button(QDialogButtonBox.StandardButton.Ok).setObjectName("Primary")
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(T("Zrušit"))
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         v.addWidget(bb)
+
+    def pick(self, k):
+        self.theme_name = k
+        if hasattr(self.parent_win, "pick_theme"):
+            self.parent_win.pick_theme(k)
+
+    def save(self):
+        from .config import set_autostart
+        a = self.apply()
+        if a != self.auto0:
+            set_autostart(a)
+        self.cfg.save()
 
     def browse(self):
         d = QFileDialog.getExistingDirectory(self, T("Složka nahrávek"), self.recdir.text())
@@ -193,7 +216,7 @@ class SettingsDialog(QDialog):
     def apply(self):
         c = self.cfg
         c["lang"] = self.lang.currentData()
-        c["theme"] = self.theme.currentData()
+        c["theme"] = self.theme_name
         c["accent"] = self.accent.currentText()
         c["rec_dir"] = self.recdir.text().strip() or DEFAULT_CFG["rec_dir"]
         c["ffmpeg_path"] = self.ffpath.text().strip()

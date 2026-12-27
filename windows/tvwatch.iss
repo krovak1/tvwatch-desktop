@@ -1,5 +1,5 @@
 #define AppName "TV Watch"
-#define AppVersion "4.1"
+#define AppVersion "5.0"
 
 [Setup]
 AppId={{B3C7E0A2-5D1F-4C8E-9A44-7E2D6F1A9B10}

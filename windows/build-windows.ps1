@@ -1,14 +1,14 @@
 # Sestavi TVWatch.exe (PyInstaller), pribali ffmpeg a (pokud je Inno Setup) vyrobi instalator.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
-$V = "4.1"
+$V = "5.0"
 $py = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } else { "python" }
 & $py -m venv .venv-build
 $vpy = ".\.venv-build\Scripts\python.exe"
 & $vpy -m pip install --upgrade pip
 & $vpy -m pip install PyQt6 pyinstaller
 & $vpy -m PyInstaller --noconfirm --clean --windowed --name TVWatch --icon tvwatch.ico `
-    --add-data "tvwatch.png;." --add-data "tvwatch.ico;." run.py
+    --add-data "tvwatch.png;." --add-data "tvwatch.ico;." --add-data "tvwatch/tvwatch.svg;tvwatch" run.py
 
 # ffmpeg (gyan.dev, obsahuje AMF / NVENC / QSV / libx265)
 $zip = "ffmpeg-release-essentials.zip"
