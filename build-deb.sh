@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 cd "$(dirname "$0")"
-V=6.0
+V=6.1
 R=/tmp/tvwatch-deb
 rm -rf $R
 install -d $R/usr/share/tvwatch
@@ -15,7 +15,7 @@ done
 mkdir -p $R/DEBIAN
 cat > $R/DEBIAN/control <<EOF
 Package: tvwatch
-Version: 6.0
+Version: 6.1
 Section: video
 Priority: optional
 Architecture: all

@@ -4,7 +4,7 @@ import json
 
 APP_ID = "tvwatch"
 APP_NAME = "TV Watch"
-VERSION = "6.0"
+VERSION = "6.1"
 IS_WIN = sys.platform.startswith("win")
 
 HOME = os.path.expanduser("~")
@@ -90,7 +90,7 @@ DEFAULT_CFG = {
     "update_on_start": True, "health_mode": "all", "health_ttl": 0, "health_workers": 12, "health_timeout": 6, "hw_decode": True,
     "epg_countries": "cz,sk",
     "countries": ["CZ", "SK"], "countries_browsed": [], "advanced_filters": False,
-    "cloud": "", "cloud_synced": 0, "server": False, "server_key": "", "server_since": 0, "share_only_rec": False, "server_days": 14, "home_rows": [],
+    "cloud": "", "cloud_synced": 0, "server": False, "server_key": "", "server_since": 0, "share_only_rec": False, "server_days": 14, "home_rows": [], "trouble": {},
     "remote_enabled": True, "remote_pin": "", "remote_name": "",
 }
 

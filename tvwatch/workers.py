@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urljoin
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
@@ -217,6 +218,32 @@ class HealthWorker(QThread):
         self.throttle = False      # true = přehrává se video: jen 2 souběžné kontroly a pauzy mezi nimi
 
     @staticmethod
+    def plays(text, base, timeout, depth=0):
+        """Playlist nestačí: musí z něj jít stáhnout i kousek videa (nefunkční kanály často vrací playlist bez obrazu)."""
+        lines = [l.strip() for l in text.splitlines() if l.strip()]
+        if any(l.startswith("#EXT-X-KEY") and ("SAMPLE-AES" in l or "widevine" in l.lower() or "playready" in l.lower()) for l in lines):
+            return False                                    # chráněné vysílání, které přehrávač neumí
+        variants = [lines[i + 1] for i, l in enumerate(lines[:-1]) if l.startswith("#EXT-X-STREAM-INF") and not lines[i + 1].startswith("#")]
+        if variants:
+            return depth < 2 and any(HealthWorker._variant(urljoin(base, v), timeout, depth) for v in variants[:2])
+        segs = [l for l in lines if not l.startswith("#")]
+        if not segs:
+            return False
+        req = urllib.request.Request(urljoin(base, segs[-1]), headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return len(r.read(1500)) >= 188 and not (r.headers.get("Content-Type") or "").lower().startswith("text/html")
+
+    @staticmethod
+    def _variant(url, timeout, depth):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                text, base = r.read(400_000).decode("utf-8", "replace"), r.geturl()
+            return HealthWorker.plays(text, base, timeout, depth + 1)
+        except (OSError, ValueError):
+            return False
+
+    @staticmethod
     def check(url, timeout=6):
         """True = funguje, False = nefunguje, None = nelze ověřit (rtmp, udp, rtsp …)."""
         if not url.lower().startswith(("http://", "https://")):
@@ -227,11 +254,14 @@ class HealthWorker(QThread):
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     ctype = (r.headers.get("Content-Type") or "").lower()
                     chunk = r.read(4096)
-                if not chunk:
-                    return False
-                if ".m3u8" in url.lower() or "mpegurl" in ctype:
-                    return b"#EXTM3U" in chunk[:512] or b"#EXT-X" in chunk
-                return not ctype.startswith("text/html")
+                    if b"#EXTM3U" in chunk[:512] or b"#EXT-X" in chunk:
+                        text, base = (chunk + r.read(400_000)).decode("utf-8", "replace"), r.geturl()
+                    else:
+                        if not chunk or ".m3u8" in url.lower() or "mpegurl" in ctype:
+                            return False
+                        return not ctype.startswith("text/html")
+                if HealthWorker.plays(text, base, timeout):
+                    return True
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403, 404, 410, 451):
                     return False

@@ -1,6 +1,13 @@
-# TV Watch 6.0
+# TV Watch 6.1
 
 IPTV přehrávač s programem (EPG), nahráváním a plánováním (PyQt6).
+
+## Novinky v 6.1
+- **Kontrola kanálů** zkusí stáhnout i kousek videa. Dřív stačilo, že adresa vrátila playlist, takže prošly i kanály bez obrazu.
+- **Domů ukazuje jen ověřené kanály.** Kanál, který nejde pustit nebo se během deseti minut třikrát přeruší, se tři dny nenabízí.
+  Když mezitím pět minut hraje bez výpadku, vrátí se dřív.
+- **Nové řady na Domů:** Pozdě večer, Seriály, Pro děti, Dokumenty, Zprávy, Hudba a Naplánované nahrávky.
+  Když program neuvádí žánr, určí se podle zaměření kanálu.
 
 ## Novinky v 6.0
 - **Domů:** velká karta s kanálem a řady Právě běží, Oblíbené, Večer v televizi, Filmy, Sport, Začíná za chvíli, Naposledy sledované
@@ -65,9 +72,9 @@ G program • I statistiky • W mini • T vždy nahoře • Ctrl+↑/↓ hlasi
 
 ## Windows instalátor (NSIS)
 `windows\build-windows.bat` sestaví EXE, přibalí ffmpeg a (je-li nainstalován NSIS, `winget install NSIS.NSIS`)
-vyrobí `installer\TVWatch-6.0-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
+vyrobí `installer\TVWatch-6.1-setup.exe`. Průvodce: jazyk (CZ/SK/EN), instalace pro všechny / jen pro mě,
 komponenty (aplikace, ffmpeg, Start menu, plocha, spouštění při přihlášení), složka, odinstalace s dotazem na nastavení.
-Tichá instalace: `TVWatch-6.0-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
+Tichá instalace: `TVWatch-6.1-setup.exe /S /D=C:\\TVWatch` (komponenty podle výchozího výběru).
 
 ## Vzdálené ovládání z mobilu
 Nastavení → Vzdálené ovládání: PIN a adresa PC. Mobilní aplikace TV Watch (Android) PC najde v téže Wi-Fi, ovládá přehrávání a umí na PC poslat kanál. Porty: 47801/TCP (API), 47800/UDP (vyhledání). Spojení je nešifrované – jen domácí síť.

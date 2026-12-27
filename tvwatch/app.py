@@ -181,6 +181,7 @@ class Win(QMainWindow):
         self.ui_timer = QTimer(self); self.ui_timer.timeout.connect(self.poll_ui); self.ui_timer.start(200)
 
         self._vod_last = 0
+        self._drops = []
         self.vod_ready.connect(self.on_vod_ready)
         self.build_ui()
         self.apply_theme()
@@ -1112,6 +1113,22 @@ class Win(QMainWindow):
             return [(channel, p) for p in self.epg.upcoming(channel, now)]
         return []
 
+    def not_playable(self, url):
+        """Pro Domů: kanál neprošel kontrolou, ještě není ověřený, nebo se při sledování v posledních dnech sekal."""
+        if time.time() - self.cfg["trouble"].get(url, 0) < 3 * 86400:
+            return True
+        h = self.health.get(url)
+        return h is False or h is None and self.cfg["health_mode"] == "all"
+
+    def note_drop(self, final=False):
+        """Kanál, který nejde pustit nebo během deseti minut třikrát vypadne, se na pár dní přestane nabízet na Domů."""
+        now = time.time()
+        self._drops = [t for t in self._drops if now - t < 600] + [now]
+        if (final or len(self._drops) >= 3) and self.current and not self.vod:
+            self.cfg["trouble"] = {u: t for u, t in self.cfg["trouble"].items() if now - t < 3 * 86400}
+            self.cfg["trouble"][self.current["url"]] = int(now)
+            self.cfg.save()
+
     def home_channels(self):
         scope = S.selected_countries(self.cfg)
         return [c for c in self.channels if self.in_scope(c, scope)]
@@ -1390,6 +1407,7 @@ class Win(QMainWindow):
             self.stop_timeshift()
         self.current = ch
         self.vod = vod
+        self._drops = []
         self.seek_row.setVisible(bool(vod)); self.btn_live.setVisible(not vod); self.fit_controls()
         self.btn_rec.setEnabled(not vod); self.btn_recopt.setEnabled(not vod); self.act_ts.setEnabled(not vod)
         if self.stack.currentIndex() != 0 and not self.isFullScreen():
@@ -1485,6 +1503,8 @@ class Win(QMainWindow):
             self._good_since = self._good_since or now
             if now - self._good_since > 20:
                 self.retries = 0           # hraje stabilně, počítadlo pokusů od nuly
+            if now - self._good_since > 300 and self.cfg["trouble"].pop(self.current["url"], None):
+                self.cfg.save()            # pět minut bez výpadku: zase se nabízí
         elif now - self._last_frame > (10 if self._good_since else 20):
             self.recover(T("obraz se zastavil"))
 
@@ -1517,12 +1537,14 @@ class Win(QMainWindow):
             return
         played = bool(self._good_since)
         self._good_since = 0.0
+        self.note_drop()
         auto = self.cfg["auto_reconnect"]
         n = len(self.urls)
         limit = (3 * n if auto else n - 1)
         if self.retries >= limit:
             self.want_play = False
             self.health[self.urls[0]] = False
+            self.note_drop(final=True)
             self.player.stop()
             self.set_status("⚠️ %s – %s" % (self.current["name"], T("kanál teď nejde přehrát (%s)") % why))
             return
@@ -2075,6 +2097,7 @@ class Win(QMainWindow):
         for u in res:
             self.health_ts[u] = now
         self.lst.viewport().update()
+        self.page_home.later()
 
     def on_health(self, res):
         self.health.update(res)

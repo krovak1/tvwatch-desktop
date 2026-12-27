@@ -14,7 +14,8 @@ from .widgets import Elided, channel_tile, hue, initials, paint_tile
 
 UR = Qt.ItemDataRole.UserRole
 TITLES = {"now": "Právě běží", "fav": "Oblíbené kanály", "evening": "Dnes večer v televizi", "tomorrow": "Zítra večer v televizi",
-          "film": "Filmy", "sport": "Sport", "soon": "Začíná za chvíli", "recent": "Naposledy sledované", "rec": "Nahrávky ze serveru"}
+          "film": "Filmy", "sport": "Sport", "soon": "Začíná za chvíli", "recent": "Naposledy sledované", "rec": "Nahrávky ze serveru",
+          "late": "Pozdě večer", "series": "Seriály", "kids": "Pro děti", "docs": "Dokumenty", "news": "Zprávy", "music": "Hudba", "plan": "Naplánované nahrávky"}
 DAYS = ["pondělí", "úterý", "středa", "čtvrtek", "pátek", "sobota", "neděle"]
 MONTHS = ["ledna", "února", "března", "dubna", "května", "června", "července", "srpna", "září", "října", "listopadu", "prosince"]
 
@@ -395,16 +396,18 @@ class HomePage(QWidget):
         favs, recent = list(app.cfg["favorites"].values()), app.cfg["recent"][:home.LIMIT]
         chans = app.home_channels()
         on = app.cfg["epg_enabled"] and app.epg.count()
-        rows = dict(home.shelves(favs, recent, chans, lambda u: app.health.get(u) is False, app.epg.programs,
+        rows = dict(home.shelves(favs, recent, chans, app.not_playable, app.epg.programs,
                                  app.epg.id_for if on else lambda c: None, now))
         if app.current:
             hero, cap = app.current, T("PRÁVĚ HRAJE") if app.want_play else T("POKRAČOVAT")
         elif recent:
-            hero, cap = recent[0], T("POKRAČOVAT")
+            hero, cap = next((c for c in recent if not app.not_playable(c["url"])), None), T("POKRAČOVAT")
         else:
-            hero, cap = (favs or [c for c, _p in rows.get("now", [])] or chans or [None])[0], T("ZAČNĚTE TŘEBA TADY")
+            hero, cap = None, ""
+        if hero is None:
+            hero, cap = next((c for c in favs + chans if not app.not_playable(c["url"])), None), T("ZAČNĚTE TŘEBA TADY")
         self.hero.set(hero, cap)
-        rows["rec"] = self.recordings()
+        rows["rec"], rows["plan"] = self.recordings(), self.planned()
         lay = home.layout(app.cfg["home_rows"])
         if lay != self.order:
             self.order = lay
@@ -421,6 +424,8 @@ class HomePage(QWidget):
             s.setVisible(bool(items))
         if not chans and not favs:
             self.hint.setText(T("Kanály se načítají…"))
+        elif hero is None:
+            self.hint.setText(T("Ověřuji, které kanály fungují. Postupně se tu objeví."))
         elif not app.cfg["epg_enabled"]:
             self.hint.setText(T("Televizní program je vypnutý. Zapnete ho v Nastavení, pak se tu ukáže, co právě běží a co bude večer."))
         else:
@@ -436,6 +441,19 @@ class HomePage(QWidget):
             out.append(({"name": v.get("ch") or v["name"], "url": "vid:" + i, "group": "", "logo": "", "vid": i},
                         (t - max(60, v.get("dur") or 60), t, v["name"], "", "")))
         return out
+
+    def planned(self):
+        """Co se bude nahrávat tady i na serveru."""
+        now, out, seen = time.time(), [], set()
+        st = self.app.sync.state
+        for s in self.app.cfg["schedules"]:
+            a = s.get("epg_start") or datetime.fromisoformat(s["start"]).timestamp()
+            out.append((self.app.channel_for(s), (a, datetime.fromisoformat(s["start"]).timestamp() + s["minutes"] * 60, s.get("title") or s["name"], "", T("nahraje se tady"))))
+            seen.add(s.get("job"))
+        for i, j in st.all("job").items():
+            if i not in seen and j["stop"] > now and (st.get("done:" + i) or {}).get("st") not in ("ok", "err"):
+                out.append((self.app.channel_for(j["ch"]), (j["start"], j["stop"], j.get("title") or "", "", T("nahraje server"))))
+        return sorted((x for x in out if x[1][1] > now), key=lambda x: x[1][0])[:home.LIMIT]
 
     def edit(self):
         d = LayoutDialog(self.app)

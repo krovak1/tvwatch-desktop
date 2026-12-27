@@ -146,6 +146,16 @@ EN = {
     "čeká na odeslání do cloudu": "waiting to be sent to cloud",
     "čeká na server": "waiting for server",
     "Řady přetáhněte do pořadí, jaké chcete, a nepotřebné vypněte.": "Drag the rows into the order you like and switch off those you do not need.",
+    "Ověřuji, které kanály fungují. Postupně se tu objeví.": "Checking which channels work. They will appear here one by one.",
+    "Pozdě večer": "Late night",
+    "Seriály": "Series",
+    "Pro děti": "For kids",
+    "Dokumenty": "Documentaries",
+    "Zprávy": "News",
+    "Hudba": "Music",
+    "Naplánované nahrávky": "Scheduled recordings",
+    "nahraje se tady": "will be recorded here",
+    "nahraje server": "the server will record it",
 }
 
 

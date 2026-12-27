@@ -1,5 +1,5 @@
 Name:           tvwatch
-Version:        6.0
+Version:        6.1
 Release:        1%{?dist}
 Summary:        IPTV přehrávač s EPG, nahráváním a plánováním
 License:        MIT
@@ -40,6 +40,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/tvwatch.png
 
 %changelog
+* Sun Dec 27 2026 Marek Chromý <marek@localhost> - 6.1-1
+- Přísnější kontrola kanálů, Domů jen s funkčními kanály, nové řady
+
 * Sun Dec 27 2026 Marek Chromý <marek@localhost> - 6.0-1
 - Stránka Domů, synchronizace přes pCloud a OneDrive, server pro vzdálené nahrávání
 
